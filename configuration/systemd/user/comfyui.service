@@ -4,6 +4,9 @@ After=default.target
 
 [Service]
 Type=simple
+# A never-started (Created-state) container keeps the name and fails every
+# start with 125; clear it first. The `-` tolerates nothing-to-remove.
+ExecStartPre=-/usr/bin/podman rm --force comfyui
 ExecStart=/usr/bin/podman run --rm --name comfyui --device nvidia.com/gpu=all --security-opt=label=disable --publish 8188:8188 --volume %h/.local/share/comfyui/models:/app/ComfyUI/models:rw --volume %h/.local/share/comfyui/output:/app/ComfyUI/output:rw --volume %h/.local/share/comfyui/input:/app/ComfyUI/input:rw --volume %h/.local/share/comfyui/workflows:/app/ComfyUI/user/default/workflows:rw comfyui:local
 Restart=on-failure
 RestartSec=5
