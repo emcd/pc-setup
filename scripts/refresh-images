@@ -51,6 +51,7 @@ muse_pins="${repository_root}/images/cistella/muse/pins.sh"
 pandoc_pins="${repository_root}/images/cistella/opencode-pandoc/pins.sh"
 litrpg_pins="${repository_root}/images/cistella/opencode-litrpg/pins.sh"
 aiwb_pins="${repository_root}/images/cistella/opencode-aiwb/pins.sh"
+antigravity_pins="${repository_root}/images/cistella/antigravity/pins.sh"
 lock_file="${XDG_RUNTIME_DIR:-/tmp}/pc-setup-refresh-images.lock"
 workdir="$(mktemp -d)" || { echo "error: mktemp failed" >&2; exit 2; }
 trap 'rm -rf "${workdir}"' EXIT
@@ -63,7 +64,7 @@ for arg in "$@"; do
         check) mode="check" ;;
         --apply) mode="apply" ;;
         --rollback) mode="rollback" ;;
-        base|opencode|codex|muse|opencode-pandoc|opencode-litrpg|opencode-aiwb)
+        base|opencode|codex|muse|opencode-pandoc|opencode-litrpg|opencode-aiwb|antigravity)
             if [[ "${mode}" == "rollback" ]]; then
                 rollback_target="${arg}"
             else
@@ -269,6 +270,7 @@ snap_muse="${snapdir}/muse-pins.sh"
 snap_pandoc="${snapdir}/opencode-pandoc-pins.sh"
 snap_litrpg="${snapdir}/opencode-litrpg-pins.sh"
 snap_aiwb="${snapdir}/opencode-aiwb-pins.sh"
+snap_antigravity="${snapdir}/antigravity-pins.sh"
 cp "${base_pins}" "${snap_base}" || die2 "cannot snapshot base pins"
 cp "${opencode_pins}" "${snap_opencode}" || die2 "cannot snapshot opencode pins"
 cp "${codex_pins}" "${snap_codex}" || die2 "cannot snapshot codex pins"
@@ -276,6 +278,7 @@ cp "${muse_pins}" "${snap_muse}" || die2 "cannot snapshot muse pins"
 cp "${pandoc_pins}" "${snap_pandoc}" || die2 "cannot snapshot pandoc pins"
 cp "${litrpg_pins}" "${snap_litrpg}" || die2 "cannot snapshot litrpg pins"
 cp "${aiwb_pins}" "${snap_aiwb}" || die2 "cannot snapshot aiwb pins"
+cp "${antigravity_pins}" "${snap_antigravity}" || die2 "cannot snapshot antigravity pins"
 
 # --- discovery (read-only; snapshot + network only, no live mutation) -------
 desired="${workdir}/desired.tsv"
@@ -456,6 +459,106 @@ print(arm + "\t" + amd)
     note_drift "muse MUSE_VERSION ${current} -> ${version}"
 }
 
+# Antigravity ships outside GitHub through a Google-run update
+# manifest: one JSON document per platform (linux_arm64,
+# linux_amd64), each resolving to a version plus a tarball URL and a
+# sha512. Both manifests must agree on the version before any pin
+# moves; a mismatch is an operational error (exit 2), never a silent
+# pick of one side. Tarballs are fetched and manifest-verified, then
+# the EXTRACTED binaries are hashed: pins carry binary sha256 (what
+# lands in the image), matching the mixin's post-extract check.
+discover_antigravity() {
+    local current m_arm m_amd parsed version build url_arm url_amd
+    local sha512_arm sha512_amd arm_sha amd_sha
+    pin_value "${snap_antigravity}" AGY_VERSION current \
+        || die2 "cannot read AGY_VERSION"
+    m_arm="$(xcurl --max-time 30 \
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json")" \
+        || die2 "antigravity arm64 manifest lookup failed"
+    m_amd="$(xcurl --max-time 30 \
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json")" \
+        || die2 "antigravity amd64 manifest lookup failed"
+    parsed_arm="$(printf '%s' "${m_arm}" | python3 -c '
+import json, re, sys
+def parse(payload, plat_dir, plat_file):
+    try:
+        d = json.loads(payload)
+    except ValueError:
+        raise SystemExit("malformed manifest")
+    if not isinstance(d, dict):
+        raise SystemExit("malformed manifest")
+    v = d.get("version")
+    u = d.get("url")
+    h = d.get("sha512")
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v):
+        raise SystemExit("bad manifest version")
+    if not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{128}", h):
+        raise SystemExit("bad manifest sha512")
+    # The host is intentionally unchecked (Google may CDN-shift it; the
+    # stub serves its own): the version/build/dir/file shape plus the
+    # tarball sha512 verification are the gates, not the hostname.
+    m = re.fullmatch(r"https://[^/]+/antigravity-public/antigravity-cli/([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)/(" + plat_dir + r")/(cli_linux_(arm64|x64)\.tar\.gz)", u or "")
+    if not m:
+        raise SystemExit("bad manifest url")
+    if m.group(1) != v or m.group(3) != plat_dir or m.group(4) != plat_file:
+        raise SystemExit("manifest url/version mismatch")
+    print("\t".join([v, m.group(2), u, h]))
+parse(sys.stdin.read(), "linux-arm", "cli_linux_arm64.tar.gz")
+')" || die2 "antigravity arm64 manifest parse failed"
+    parsed_amd="$(printf '%s' "${m_amd}" | python3 -c '
+import json, re, sys
+def parse(payload, plat_dir, plat_file):
+    try:
+        d = json.loads(payload)
+    except ValueError:
+        raise SystemExit("malformed manifest")
+    if not isinstance(d, dict):
+        raise SystemExit("malformed manifest")
+    v = d.get("version")
+    u = d.get("url")
+    h = d.get("sha512")
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v):
+        raise SystemExit("bad manifest version")
+    if not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{128}", h):
+        raise SystemExit("bad manifest sha512")
+    m = re.fullmatch(r"https://[^/]+/antigravity-public/antigravity-cli/([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)/(" + plat_dir + r")/(cli_linux_(arm64|x64)\.tar\.gz)", u or "")
+    if not m:
+        raise SystemExit("bad manifest url")
+    if m.group(1) != v or m.group(3) != plat_dir or m.group(4) != plat_file:
+        raise SystemExit("manifest url/version mismatch")
+    print("\t".join([v, m.group(2), u, h]))
+parse(sys.stdin.read(), "linux-x64", "cli_linux_x64.tar.gz")
+')" || die2 "antigravity amd64 manifest parse failed"
+    IFS=$'\t' read -r version_amd build_amd url_amd sha512_amd <<< "${parsed_amd}"
+    IFS=$'\t' read -r version build url_arm sha512_arm <<< "${parsed_arm}"
+    if [[ "${version_amd}" != "${version}" || "${build_amd}" != "${build}" ]]; then
+        die2 "antigravity arch manifests disagree"
+    fi
+    [[ "${version}" == "${current}" ]] && return 0
+    xcurl --max-time 300 --output "${workdir}/antigravity-arm64.tar.gz" "${url_arm}"
+    xcurl --max-time 300 --output "${workdir}/antigravity-amd64.tar.gz" "${url_amd}"
+    echo "${sha512_arm}  ${workdir}/antigravity-arm64.tar.gz" | sha512sum --check --strict - \
+        || die2 "bad sha512 for antigravity arm64 tarball"
+    echo "${sha512_amd}  ${workdir}/antigravity-amd64.tar.gz" | sha512sum --check --strict - \
+        || die2 "bad sha512 for antigravity amd64 tarball"
+    mkdir -p "${workdir}/antigravity-arm64" "${workdir}/antigravity-amd64"
+    tar --extract --gzip --file "${workdir}/antigravity-arm64.tar.gz" \
+        --directory "${workdir}/antigravity-arm64" \
+        || die2 "cannot extract antigravity arm64 tarball"
+    tar --extract --gzip --file "${workdir}/antigravity-amd64.tar.gz" \
+        --directory "${workdir}/antigravity-amd64" \
+        || die2 "cannot extract antigravity amd64 tarball"
+    arm_sha="$(sha256sum "${workdir}/antigravity-arm64/antigravity" | cut -d' ' -f1)"
+    amd_sha="$(sha256sum "${workdir}/antigravity-amd64/antigravity" | cut -d' ' -f1)"
+    [[ "${arm_sha}" =~ ^[0-9a-f]{64}$ && "${amd_sha}" =~ ^[0-9a-f]{64}$ ]] \
+        || die2 "bad sha for antigravity binaries"
+    want_pin "${antigravity_pins}" AGY_SHA256_ARM64 "${arm_sha}"
+    want_pin "${antigravity_pins}" AGY_SHA256_AMD64 "${amd_sha}"
+    want_pin "${antigravity_pins}" AGY_VERSION "${version}"
+    want_pin "${antigravity_pins}" AGY_BUILD "${build}"
+    note_drift "antigravity AGY_VERSION ${current} -> ${version}"
+}
+
 latest_pandoc_tag() {
     # Newest stable jgm/pandoc release tag (bare versions, e.g. 3.1.13).
     # Single attempt like the npm channel lookup: transport failure is
@@ -545,7 +648,7 @@ do_rollback() {
     if [[ -n "${rollback_target}" ]]; then
         names="${rollback_target}"
     else
-        names="base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb"
+        names="base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity"
     fi
     for name in ${names}; do
         podman image exists "cistella/${name}:previous" \
@@ -572,7 +675,7 @@ if [[ "${mode}" == "rollback" ]]; then
     exit 0
 fi
 
-for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
     podman image exists "cistella/${name}:local" \
         || die2 "cistella/${name}:local does not exist; build it first"
 done
@@ -735,6 +838,7 @@ discover_crate() {
 discover_opencode
 discover_codex
 discover_muse
+discover_antigravity
 discover_pandoc
 discover_digest_pin DEBIAN_IMAGE
 discover_digest_pin RUST_IMAGE
@@ -799,6 +903,10 @@ fingerprint_inputs() {
             images/cistella/_mixins/harness-opencode/install.sh \
             images/cistella/_mixins/browser-runtime/install.sh \
             images/cistella/_mixins/browser-runtime/packages.txt ;;
+        antigravity) fingerprint_inputs base; printf '%s\n' \
+            images/cistella/antigravity/pins.sh \
+            images/cistella/antigravity/Containerfile \
+            images/cistella/_mixins/harness-antigravity/install.sh ;;
     esac
 }
 
@@ -845,7 +953,7 @@ apply_desired_pins() {
 compute_stale() {
     stale_images=""
     local name
-    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
         if [[ "$(image_label "${name}")" != "$(pins_hash "${name}")" ]]; then
             stale_images+="${name} "
         fi
@@ -859,7 +967,7 @@ compute_stale() {
 # propagates that status instead of masking it as stale/clean.
 preflight_inputs() {
     local name
-    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
         pins_hash "${name}" >/dev/null
     done
 }
@@ -971,7 +1079,7 @@ for name in ${stale_images}; do
 done
 for name in ${stale_images}; do
     case "${name}" in
-        opencode|codex|muse|opencode-pandoc|opencode-litrpg|opencode-aiwb) rebuild_one "${name}" ;;
+        opencode|codex|muse|opencode-pandoc|opencode-litrpg|opencode-aiwb|antigravity) rebuild_one "${name}" ;;
     esac
 done
 

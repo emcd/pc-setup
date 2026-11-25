@@ -1,0 +1,13 @@
+# Harness lane: the shared base plus the verified Antigravity CLI binary.
+FROM localhost/cistella/base:local
+
+ARG TARGETARCH
+ARG AGY_VERSION
+ARG AGY_BUILD
+ARG AGY_SHA256_ARM64
+ARG AGY_SHA256_AMD64
+# Explicit declared files only: unlisted mixin-dir files are neither
+# copied nor fingerprinted, so they cannot affect the image silently.
+COPY --from=mixins harness-antigravity/install.sh /tmp/mixins/harness-antigravity/install.sh
+RUN sh /tmp/mixins/harness-antigravity/install.sh \
+    && rm -rf /tmp/mixins

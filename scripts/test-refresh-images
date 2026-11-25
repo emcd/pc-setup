@@ -51,6 +51,9 @@ cp "${repo_root}/images/cistella/opencode-litrpg/Containerfile" "${skeleton}/ima
 mkdir -p "${skeleton}/images/cistella/opencode-aiwb"
 cp "${repo_root}/images/cistella/opencode-aiwb/pins.sh" "${skeleton}/images/cistella/opencode-aiwb/"
 cp "${repo_root}/images/cistella/opencode-aiwb/Containerfile" "${skeleton}/images/cistella/opencode-aiwb/"
+mkdir -p "${skeleton}/images/cistella/antigravity"
+cp "${repo_root}/images/cistella/antigravity/pins.sh" "${skeleton}/images/cistella/antigravity/"
+cp "${repo_root}/images/cistella/antigravity/Containerfile" "${skeleton}/images/cistella/antigravity/"
 mkdir -p "${skeleton}/images/cistella/_mixins"
 cp -r "${repo_root}/images/cistella/_mixins/." "${skeleton}/images/cistella/_mixins/"
 cp "${repo_root}/images/cistella/base/Containerfile" "${skeleton}/images/cistella/base/"
@@ -205,6 +208,62 @@ print(json.dumps({
         "x86_linux": {"checksum": os.environ["STUB_MUSE_AMD_SHA"]},
     },
 }))'
+        ;;
+    *antigravity-cli-auto-updater*/manifests/linux_*.json*)
+        # Canned per-arch manifest. The tarball the companion stub
+        # branch serves is generated from the same deterministic bytes,
+        # so the manifest sha512 always matches what discovery will
+        # download; versions come from the environment (tests sync them
+        # to the skeleton pins via current_versions_env).
+        [[ "${mode}" == "agy-fail" ]] && fail_exit 22
+        [[ "${mode}" == "agy-malformed" ]] && { echo "not json"; exit 0; }
+        [[ "${mode}" == "agy-schema" ]] && { echo '{"version": 7}'; exit 0; }
+        case "${url}" in
+            *linux_arm64*) agy_dir="linux-arm"; agy_file="cli_linux_arm64.tar.gz" ;;
+            *) agy_dir="linux-x64"; agy_file="cli_linux_x64.tar.gz" ;;
+        esac
+        STUB_AGY_VERSION="${STUB_AGY_VERSION:-1.5.16}" \
+        STUB_AGY_BUILD="${STUB_AGY_BUILD:-5250855658717184}" \
+        STUB_AGY_DIR="${agy_dir}" STUB_AGY_FILE="${agy_file}" python3 -c '
+import gzip, hashlib, io, json, os, tarfile
+buf = io.BytesIO()
+with gzip.GzipFile(filename="", mode="wb", compresslevel=9, mtime=0, fileobj=buf) as gz:
+    with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        payload = b"fake-agy-binary"
+        ti = tarfile.TarInfo("antigravity")
+        ti.size = len(payload)
+        ti.mtime = 0
+        ti.uid = ti.gid = 0
+        ti.uname = ti.gname = ""
+        ti.mode = 0o755
+        tf.addfile(ti, io.BytesIO(payload))
+print(json.dumps({
+    "version": os.environ["STUB_AGY_VERSION"],
+    "url": "https://stub/antigravity-public/antigravity-cli/%s-%s/%s/%s" % (
+        os.environ["STUB_AGY_VERSION"], os.environ["STUB_AGY_BUILD"],
+        os.environ["STUB_AGY_DIR"], os.environ["STUB_AGY_FILE"]),
+    "sha512": hashlib.sha512(buf.getvalue()).hexdigest(),
+}))'
+        ;;
+    *stub/antigravity-public/*)
+        # Byte-identical regeneration of the tarball the manifest branch
+        # hashed: same fixed member, same zeroed timestamps.
+        [[ -n "${out}" ]] || fail_exit 26
+        python3 -c '
+import gzip, io, sys, tarfile
+buf = io.BytesIO()
+with gzip.GzipFile(filename="", mode="wb", compresslevel=9, mtime=0, fileobj=buf) as gz:
+    with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        payload = b"fake-agy-binary"
+        ti = tarfile.TarInfo("antigravity")
+        ti.size = len(payload)
+        ti.mtime = 0
+        ti.uid = ti.gid = 0
+        ti.uname = ti.gname = ""
+        ti.mode = 0o755
+        tf.addfile(ti, io.BytesIO(payload))
+sys.stdout.buffer.write(buf.getvalue())
+' > "${out}"
         ;;
     *auth.docker.io/token*)
         echo '{"token": "stub-token"}'
@@ -398,7 +457,7 @@ seed_images() {
     # $1 fixture root; :local tags present with labels matching the
     # effective closure fingerprint (same input list as refresh-images).
     local root="$1" name h id rel files
-    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
         id="img-${name}-0"
         echo "cistella/${name}:local=${id}" >> "${root}/state/ids"
     done
@@ -441,9 +500,15 @@ seed_images() {
                     images/cistella/_mixins/harness-opencode/install.sh \
                     images/cistella/_mixins/browser-runtime/install.sh \
                     images/cistella/_mixins/browser-runtime/packages.txt ;;
+            antigravity)
+                fingerprint_files base
+                printf '%s\n' \
+                    images/cistella/antigravity/pins.sh \
+                    images/cistella/antigravity/Containerfile \
+                    images/cistella/_mixins/harness-antigravity/install.sh ;;
         esac
     }
-    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+    for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
         files=()
         while IFS= read -r rel; do
             files+=("${root}/${rel}")
@@ -502,6 +567,9 @@ current_versions_env() {
     STUB_CODEX_V="$( ( . "${root}/images/cistella/codex/pins.sh" && printf '%s' "${CODEX_VERSION}" ) )"
     STUB_MUSE_V="$( ( . "${root}/images/cistella/muse/pins.sh" && printf '%s' "${MUSE_VERSION}" ) )"
     export STUB_TMUX_V STUB_GH_V STUB_OC_V STUB_CODEX_V STUB_MUSE_V
+    STUB_AGY_VERSION="$( ( . "${root}/images/cistella/antigravity/pins.sh" && printf '%s' "${AGY_VERSION}" ) )"
+    STUB_AGY_BUILD="$( ( . "${root}/images/cistella/antigravity/pins.sh" && printf '%s' "${AGY_BUILD}" ) )"
+    export STUB_AGY_VERSION STUB_AGY_BUILD
     STUB_OC_VERSION="${STUB_OC_V}"
     STUB_CODEX_TAGS="rust-v${STUB_CODEX_V}"
     STUB_PANDOC_TAG="$( ( . "${root}/images/cistella/opencode-pandoc/pins.sh" && printf '%s' "${PANDOC_VERSION}" ) )"
@@ -724,12 +792,12 @@ CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_CODEX_TAGS="rust-v9.99.0" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
 ok_labels=1
-for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+for name in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
     id="$(local_id "${r}" "cistella/${name}:local")"
     want=""
     case "${name}" in
         base) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" | sha256sum | cut -d' ' -f1)" ;;
-        opencode|codex|muse) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" "${r}/images/cistella/${name}/pins.sh" "${r}/images/cistella/${name}/Containerfile" "${r}/images/cistella/_mixins/harness-${name}/install.sh" | sha256sum | cut -d' ' -f1)" ;;
+        opencode|codex|muse|antigravity) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" "${r}/images/cistella/${name}/pins.sh" "${r}/images/cistella/${name}/Containerfile" "${r}/images/cistella/_mixins/harness-${name}/install.sh" | sha256sum | cut -d' ' -f1)" ;;
         opencode-pandoc) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" "${r}/images/cistella/opencode-pandoc/pins.sh" "${r}/images/cistella/opencode-pandoc/Containerfile" "${r}/images/cistella/_mixins/harness-opencode/install.sh" "${r}/images/cistella/_mixins/documents/install.sh" "${r}/images/cistella/_mixins/documents/packages.txt" | sha256sum | cut -d' ' -f1)" ;;
         opencode-litrpg) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" "${r}/images/cistella/opencode-litrpg/pins.sh" "${r}/images/cistella/opencode-litrpg/Containerfile" "${r}/images/cistella/_mixins/harness-opencode/install.sh" "${r}/images/cistella/_mixins/documents/install.sh" "${r}/images/cistella/_mixins/documents/packages.txt" "${r}/images/cistella/_mixins/browser-runtime/install.sh" "${r}/images/cistella/_mixins/browser-runtime/packages.txt" "${r}/images/cistella/_mixins/comfy-tools/install.sh" | sha256sum | cut -d' ' -f1)" ;;
         opencode-aiwb) want="$(cat "${r}/images/cistella/base/pins.sh" "${r}/images/cistella/base/Containerfile" "${r}/images/cistella/base/profile.d/seat-path.sh" "${r}/images/cistella/opencode-aiwb/pins.sh" "${r}/images/cistella/opencode-aiwb/Containerfile" "${r}/images/cistella/_mixins/harness-opencode/install.sh" "${r}/images/cistella/_mixins/browser-runtime/install.sh" "${r}/images/cistella/_mixins/browser-runtime/packages.txt" | sha256sum | cut -d' ' -f1)" ;;
@@ -1533,12 +1601,12 @@ builds="$(grep -c '^build ' "${r}/state/buildlog")"
 first="$(grep '^build ' "${r}/state/buildlog" | head -1)"
 last="$(grep '^build ' "${r}/state/buildlog" | tail -1)"
 all_present=1
-for n in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb; do
+for n in base opencode codex muse opencode-pandoc opencode-litrpg opencode-aiwb antigravity; do
     grep -q "^build cistella/${n}:local" "${r}/state/buildlog" || all_present=0
 done
-if [[ "${code}" == "0" && "${builds}" == "7" && "${all_present}" == "1" \
+if [[ "${code}" == "0" && "${builds}" == "8" && "${all_present}" == "1" \
     && "${first}" == "build cistella/base:local label="* \
-    && "${last}" == "build cistella/opencode-aiwb:local label="* ]]; then
+    && "${last}" == "build cistella/antigravity:local label="* ]]; then
     report ok "pandoc-inherited-base-rebuilds-all"
 else
     report fail "pandoc-inherited-base-rebuilds-all" "exit=${code} builds=${builds}"
@@ -1619,7 +1687,7 @@ CURL_MODE=ok PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout2" 2>"${r}/stderr2" || code2="$?"
 builds_after="$(grep -c '^build ' "${r}/state/buildlog")"
-if [[ "${code}" == "0" && "${code2}" == "0" && "${builds_before}" == "7" && "${builds_after}" == "${builds_before}" ]]; then
+if [[ "${code}" == "0" && "${code2}" == "0" && "${builds_before}" == "8" && "${builds_after}" == "${builds_before}" ]]; then
     report ok "recipe-copy-only-rebuilds-all-then-noop"
 else
     report fail "recipe-copy-only-rebuilds-all-then-noop" "exit=${code}/${code2} builds=${builds_before}/${builds_after}"
