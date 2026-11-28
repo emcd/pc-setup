@@ -5,7 +5,9 @@ After=default.target
 [Service]
 Type=simple
 WorkingDirectory=%h/src/litrpg
-ExecStart=%h/src/litrpg/target/release/litrpg-engine --state-directory %h/.local/state/litrpg-rnd
+# R&D playtesting needs Devgod users: release builds deliberately
+# downgrade Devgod to Gamehost, so this unit tracks the debug build.
+ExecStart=%h/src/litrpg/target/debug/litrpg-engine --state-directory %h/.local/state/litrpg-rnd
 Restart=on-failure
 RestartSec=2
 
