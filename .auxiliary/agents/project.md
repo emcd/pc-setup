@@ -32,3 +32,15 @@ available), Debian `trixie-slim` images, `nb` notebooks for tracking,
 - `nb edit` has no substring replace: `overwrite` replaces the whole
   note body, so always rewrite the full body.
 - Use `rg --line-number --column` for precise MCP tool coordinates.
+
+## Config Workflow
+
+- Develop Cistella profiles (and other host config) LIVE first:
+  `~/.config/cistella/profiles/`, `~/.config/systemd/user/`, etc.
+- Sync back into this repo only after the live version is verified
+  working. Never commit untested repo-first config as the starting
+  point — it inverts the verified direction and regresses.
+- The repo-side deploy scripts (`deploy-cistella-profiles`,
+  `deploy-agentmux-host-config`) are repo-to-host only and may
+  overwrite live state (e.g. session IDs in agentmux bundles): prefer
+  single-file `install` for targeted updates on hosts with live state.
