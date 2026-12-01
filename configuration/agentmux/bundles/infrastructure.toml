@@ -18,6 +18,14 @@ coder = 'opencode'
 coder-session-id = 'ses_1e1583addffeZm0agvQPKaEWzg'
 
 [[sessions]]
+id = 'qa-czar'
+project-name = 'home'
+name = 'Quasar'
+directory = '/home/me/src/CLONES/home/qa-czar'
+coder = 'opencode'
+coder-session-id = 'ses_e10e3500dffeDzt6lJU0llxyrl'
+
+[[sessions]]
 id = 'reviewer'
 project-name = 'home'
 name = 'Reviewer General'

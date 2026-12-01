@@ -103,8 +103,11 @@ mode = 'rw'
 # Antigravity keeps config AND state in one non-XDG tree
 # (~/.gemini), so the usual config-ro/state-rw split cannot be
 # mirrored: one RW mount persists conversations from wrapped
-# sessions. Revisit to RO-parent/RW-children if credential-adjacent
-# files under ~/.gemini ever become a problem (pc-setup:todos/13).
+# sessions. Known credential-adjacent content (2026-12-01): the
+# file-fallback OAuth token (antigravity-cli/antigravity-oauth-token,
+# 0600) lives here, shared by all seats through this mount; the host
+# bare-host token stays separate in the system keyring. No
+# session-bus forward needed.
 [[mounts]]
 host-source = '~/.gemini'
 container-target = '{{core:container-home}}/.gemini'

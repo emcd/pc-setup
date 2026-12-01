@@ -11,6 +11,15 @@ coder = 'opencode'
 coder-session-id = 'ses_e50ff7f02ffen5WYkYC9jwP5PR'
 
 [[sessions]]
+id = 'mcp-revolver-o'
+project-name = 'mcp-revolver'
+name = 'MCP Revolver Owner'
+directory = '/home/me/src/mcp-revolver'
+coder = 'antigravity'
+# coder = 'antigravity--bare-host'
+coder-session-id = '9812797c-3507-47e8-93d9-620993c63ffd'
+
+[[sessions]]
 id = 'mimeogram-o'
 project-name = 'python-mimeogram'
 name = 'Mimeogram Owner'
