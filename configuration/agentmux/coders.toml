@@ -123,7 +123,7 @@ id = 'antigravity'
     resume-command = "cistella conduct --profile antigravity --project-name {{project-name}} --label agentmux.session={{bundle-session-id}} --supplement bundle-name={{bundle-name}} --session-directory {{session-directory}}:{{session-directory}} -- agy --dangerously-skip-permissions --conversation={{coder-session-id}}"
     # Frame: ─── divider, > input row (cursor idles in column 2 when empty),
     # ─── divider, status row with shortcut hint and model info.
-    prompt-regex = '(?m)^─{20,}\n>.*\n─{20,}\n.*\? for shortcuts.*$'
+    prompt-regex = '(?m)^─{20,}\n>.*\n─{20,}\n.*\S.*$'
     prompt-inspect-lines = 5
     prompt-idle-column = 2
 
@@ -133,6 +133,6 @@ id = 'antigravity--bare-host'
     [coders.tmux]
     initial-command = "agy"
     resume-command = "agy --conversation={{coder-session-id}}"
-    prompt-regex = '(?m)^─{20,}\n>.*\n─{20,}\n.*\? for shortcuts.*$'
+    prompt-regex = '(?m)^─{20,}\n>.*\n─{20,}\n.*\S.*$'
     prompt-inspect-lines = 5
     prompt-idle-column = 2
