@@ -425,10 +425,10 @@ case "${cmd}" in
                 *"${STUB_FAIL_RUN_MATCH}"*) exit 1 ;;
             esac
         fi
-        printf 'tmux %s\ngh version %s\nopencode %s\ncodex %s\nmuse %s\n' \
+        printf 'tmux %s\ngh version %s\nopencode %s\ncodex %s\nmuse %s\nmcp-revolver %s\n' \
             "${STUB_TMUX_V:-3.4}" "${STUB_GH_V:-2.101.0}" \
             "${STUB_OC_V:-1.19.0}" "${STUB_CODEX_V:-0.162.1}" \
-            "${STUB_MUSE_V:-1.4.10-R6427.1}"
+            "${STUB_MUSE_V:-1.4.10-R6427.1}" "${STUB_MCP_REVOLVER_V:-0.1.0}"
         exit 0
         ;;
     *) echo "stub: unknown podman ${cmd}" >&2; exit 3 ;;
@@ -567,6 +567,8 @@ current_versions_env() {
     STUB_CODEX_V="$( ( . "${root}/images/cistella/codex/pins.sh" && printf '%s' "${CODEX_VERSION}" ) )"
     STUB_MUSE_V="$( ( . "${root}/images/cistella/muse/pins.sh" && printf '%s' "${MUSE_VERSION}" ) )"
     export STUB_TMUX_V STUB_GH_V STUB_OC_V STUB_CODEX_V STUB_MUSE_V
+    STUB_MCP_REVOLVER_V="$( ( . "${root}/images/cistella/base/pins.sh" && printf '%s' "${MCP_REVOLVER_VERSION}" ) )"
+    export STUB_MCP_REVOLVER_V
     STUB_AGY_VERSION="$( ( . "${root}/images/cistella/antigravity/pins.sh" && printf '%s' "${AGY_VERSION}" ) )"
     STUB_AGY_BUILD="$( ( . "${root}/images/cistella/antigravity/pins.sh" && printf '%s' "${AGY_BUILD}" ) )"
     export STUB_AGY_VERSION STUB_AGY_BUILD
@@ -1056,19 +1058,30 @@ else
 fi
 
 # 19. emcd-agents prerelease channel: picks max alpha, skips yanked.
+# Scenario versions derive from the fixture pins (bumped alphas), so
+# upstream releases never stale this test: the stub always offers one
+# selectable alpha above pins and one yanked alpha above that.
 r="$(new_case pypi-prerelease)"
 seed_images "${r}"
 current_versions_env "${r}"
+# shellcheck disable=SC1091
+base_emcd="$( ( . "${r}/images/cistella/base/pins.sh" && printf '%s' "${EMCD_AGENTS_VERSION}" ) )"
+bump_alpha() {
+    python3 -c 'import re,sys; m = re.fullmatch(r"(.*a)([0-9]+)", sys.argv[1]); sys.exit(f"not an alpha version: {sys.argv[1]}") if not m else print(f"{m.group(1)}{int(m.group(2)) + int(sys.argv[2])}")' "$1" "$2"
+}
 code="0"
-CURL_MODE=ok STUB_PYPI_EXTRA_EMCD_AGENTS="1.0a19" STUB_PYPI_YANKED_EMCD_AGENTS="1.0a20" \
+next_emcd="$(bump_alpha "${base_emcd}" 1)" && skip_emcd="$(bump_alpha "${base_emcd}" 2)" || code="1"
+if [[ "${code}" == "0" ]]; then
+CURL_MODE=ok STUB_PYPI_EXTRA_EMCD_AGENTS="${next_emcd} ${skip_emcd}" STUB_PYPI_YANKED_EMCD_AGENTS="${skip_emcd}" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
     STUB_OC_V="1.19.0" STUB_CODEX_V="0.156.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+fi
 # shellcheck disable=SC1091
 got_emcd="$( ( . "${r}/images/cistella/base/pins.sh" && printf '%s' "${EMCD_AGENTS_VERSION}" ) )"
-if [[ "${code}" == "0" && "${got_emcd}" == "1.0a19" ]]; then
+if [[ "${code}" == "0" && "${got_emcd}" == "${next_emcd}" ]]; then
     report ok "pypi-prerelease-selection"
 else
     report fail "pypi-prerelease-selection" "exit=${code} emcd=${got_emcd}"
