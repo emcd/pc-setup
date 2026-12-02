@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Install the Antigravity CLI status line on this host: drops the
+# versioned statusline.py seed into ~/.gemini/antigravity-cli/ and
+# merges the statusLine stanza into settings.json, preserving every
+# other key (permissions, trustedWorkspaces, ...). Safe to rerun:
+# content and modes converge; already-correct state is a no-op.
+#
+# Durability: settings.json is never truncated in place. The merged
+# document is written to a private temp file in the same directory,
+# fsynced, set 0600, then atomically renamed over the target. Temp
+# failures (including temp creation and data fsync) leave the old
+# file intact; the post-replace directory fsync only confirms rename
+# durability and does not roll anything back. Symlinked or otherwise
+# non-regular targets are refused rather than replaced.
+
+set -eu -o pipefail
+
+repo_root="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
+gemini_cli_dir="${HOME}/.gemini/antigravity-cli"
+seed_script="${repo_root}/configuration/antigravity/statusline.py"
+target_script="${gemini_cli_dir}/statusline.py"
+settings_file="${gemini_cli_dir}/settings.json"
+
+mkdir --parents "${gemini_cli_dir}"
+
+if [[ ! -f "${seed_script}" ]]; then
+    echo "error: missing seed script ${seed_script}" >&2
+    exit 1
+fi
+if [[ -L "${target_script}" ]]; then
+    echo "error: refusing to write through symlinked script at ${target_script}" >&2
+    exit 1
+fi
+if [[ -e "${target_script}" && ! -f "${target_script}" ]]; then
+    echo "error: refusing non-regular script target at ${target_script}" >&2
+    exit 1
+fi
+if cmp --silent "${seed_script}" "${target_script}" 2>/dev/null; then
+    echo "statusline.py already current"
+else
+    install --no-target-directory --mode=0755 "${seed_script}" "${target_script}"
+    echo "installed ${target_script}"
+fi
+# Converge the executable bit even when bytes match: a bytes-only
+# install or repair can leave 0644 behind. Already-correct state
+# (bytes and mode) stays a no-op.
+if [[ "$(stat -c '%a' "${target_script}")" != "755" ]]; then
+    chmod 0755 "${target_script}"
+    echo "fixed ${target_script} mode -> 755"
+fi
+
+# Literal tilde: agy expands it at runtime, matching the live stanza verbatim.
+# shellcheck disable=SC2088
+STANZA_COMMAND='~/.gemini/antigravity-cli/statusline.py' \
+TARGET_SETTINGS="${settings_file}" python3 - <<'PYEOF'
+import json
+import os
+import tempfile
+
+path = os.environ["TARGET_SETTINGS"]
+want = {"type": "command", "command": os.environ["STANZA_COMMAND"]}
+
+if os.path.islink(path):
+    raise SystemExit(f"error: refusing to replace symlinked settings at {path}")
+if os.path.lexists(path) and not os.path.isfile(path):
+    raise SystemExit(f"error: refusing non-regular settings target at {path}")
+
+try:
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+except FileNotFoundError:
+    data = {}
+except ValueError as exc:
+    raise SystemExit(f"error: cannot parse {path}: {exc}")
+if not isinstance(data, dict):
+    raise SystemExit(f"error: {path} root is not an object")
+
+merged = dict(data)
+merged["statusLine"] = want
+if merged == data and "statusLine" in data:
+    if os.stat(path).st_mode & 0o777 != 0o600:
+        os.chmod(path, 0o600)
+        print(f"fixed {path} mode -> 600")
+    else:
+        print("settings.json statusLine already current")
+else:
+    parent = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".settings.json.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(merged, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        dir_fd = os.open(parent, os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    print(f"merged statusLine into {path}")
+PYEOF

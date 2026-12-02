@@ -9,6 +9,7 @@ Configuration and maintenance workspace for PC installations.
 - Terminal font and glyph fallback installer: `bash ./scripts/deploy-terminal-font-config`
 - Agentmux host config backup and deploy: `bash ./scripts/deploy-agentmux-host-config`
 - Ghostty terminal emulator installation: `bash ./scripts/install-ghostty`
+- Antigravity CLI status line (other hosts): `bash ./scripts/install-antigravity-statusline`
 - Rootless Podman prerequisite validation: `bash ./scripts/validate-rootless-podman`
 - Cistella profile mount sources: `bash ./scripts/provision-cistella-mount-sources`
 - Cistella profile backup and deploy: `bash ./scripts/deploy-cistella-profiles`

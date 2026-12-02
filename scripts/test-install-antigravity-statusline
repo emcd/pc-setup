@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+#
+# Tests for scripts/install-antigravity-statusline.
+#
+# Uses throwaway HOME roots (no live ~/.gemini mutation) with system
+# python3 first on PATH: the mise python3 shim spins when HOME points
+# at an empty sandbox, which is a test-harness quirk, not installer
+# behavior (stdlib json only).
+
+set -eu -o pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+suite_root="$(mktemp -d)"
+trap 'rm -rf "${suite_root}"' EXIT
+
+pass=0
+fail=0
+
+report() {
+    local result="$1" name="$2"
+    if [[ "${result}" == "ok" ]]; then
+        pass=$((pass + 1))
+        echo "PASS ${name}"
+    else
+        fail=$((fail + 1))
+        echo "FAIL ${name}: $3"
+    fi
+}
+
+# new_home <name>: fresh HOME root; prints path.
+new_home() {
+    local root="${suite_root}/home-$1"
+    rm -rf "${root}"
+    mkdir -p "${root}"
+    printf '%s' "${root}"
+}
+
+run_installer() {
+    # $1 HOME root; remaining args appended (none needed currently).
+    local home="$1"
+    PATH="/usr/bin:${PATH}" HOME="${home}" bash "${repo_root}/scripts/install-antigravity-statusline"
+}
+
+# 1. fresh install: script 0755 with seed bytes, settings created 0600.
+h="$(new_home fresh)"
+if run_installer "${h}" >/dev/null 2>&1 \
+    && cmp --silent "${repo_root}/configuration/antigravity/statusline.py" \
+        "${h}/.gemini/antigravity-cli/statusline.py" \
+    && [[ "$(stat -c '%a' "${h}/.gemini/antigravity-cli/statusline.py")" == "755" ]] \
+    && [[ "$(stat -c '%a' "${h}/.gemini/antigravity-cli/settings.json")" == "600" ]] \
+    && PATH="/usr/bin:${PATH}" python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["statusLine"] == {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py"}, d
+' "${h}/.gemini/antigravity-cli/settings.json"; then
+    report ok "fresh-install"
+else
+    report fail "fresh-install" "see output"
+fi
+
+# 2. rerun is a byte- and mode-identical no-op.
+before="$(find "${h}/.gemini/antigravity-cli" -type f -exec sha256sum {} + | sort; stat -c '%a %n' "${h}/.gemini/antigravity-cli/statusline.py" "${h}/.gemini/antigravity-cli/settings.json")"
+out="$(run_installer "${h}" 2>&1)"
+after="$(find "${h}/.gemini/antigravity-cli" -type f -exec sha256sum {} + | sort; stat -c '%a %n' "${h}/.gemini/antigravity-cli/statusline.py" "${h}/.gemini/antigravity-cli/settings.json")"
+if [[ "${before}" == "${after}" ]] && grep -q "already current" <<<"${out}"; then
+    report ok "rerun-noop"
+else
+    report fail "rerun-noop" "${out}"
+fi
+
+# 3. merge preserves unrelated keys.
+h="$(new_home merge)"
+mkdir -p "${h}/.gemini/antigravity-cli"
+PATH="/usr/bin:${PATH}" python3 -c '
+import json
+json.dump({"colorScheme": "x", "other": 1},
+          open("'"${h}"'/.gemini/antigravity-cli/settings.json", "w"), indent=2)
+'
+if run_installer "${h}" >/dev/null 2>&1 \
+    && PATH="/usr/bin:${PATH}" python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["colorScheme"] == "x" and d["other"] == 1, d
+assert d["statusLine"] == {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py"}, d
+' "${h}/.gemini/antigravity-cli/settings.json"; then
+    report ok "merge-preserves-keys"
+else
+    report fail "merge-preserves-keys" "see output"
+fi
+
+# 4. mode convergence: 0644 files with correct content get modes fixed, bytes untouched.
+h="$(new_home modes)"
+run_installer "${h}" >/dev/null 2>&1
+sha_before="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+chmod 0644 "${h}/.gemini/antigravity-cli/statusline.py" "${h}/.gemini/antigravity-cli/settings.json"
+out="$(run_installer "${h}" 2>&1)"
+sha_after="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+if [[ "$(stat -c '%a' "${h}/.gemini/antigravity-cli/statusline.py")" == "755" ]] \
+    && [[ "$(stat -c '%a' "${h}/.gemini/antigravity-cli/settings.json")" == "600" ]] \
+    && [[ "${sha_before}" == "${sha_after}" ]] \
+    && grep -q "mode -> " <<<"${out}"; then
+    report ok "mode-convergence"
+else
+    report fail "mode-convergence" "${out}"
+fi
+
+# 5. symlinked settings are refused; link target untouched, no temp debris.
+h="$(new_home symlink)"
+mkdir -p "${h}/.gemini/antigravity-cli" "${h}/real"
+echo '{"keep": true}' > "${h}/real/settings.json"
+ln -s "${h}/real/settings.json" "${h}/.gemini/antigravity-cli/settings.json"
+code="0"
+run_installer "${h}" >/dev/null 2>&1 || code="$?"
+leftovers="$(find "${h}/.gemini/antigravity-cli" -maxdepth 1 -name '.settings.json.*' | head -3)"
+if [[ "${code}" != "0" ]] \
+    && [[ "$(cat "${h}/real/settings.json")" == '{"keep": true}' ]] \
+    && [[ -z "${leftovers}" ]]; then
+    report ok "symlink-refused"
+else
+    report fail "symlink-refused" "exit=${code} target=$(cat "${h}/real/settings.json") debris=${leftovers}"
+fi
+
+# 6. unparseable settings are refused with the old file byte-identical.
+h="$(new_home corrupt)"
+mkdir -p "${h}/.gemini/antigravity-cli"
+printf 'not json{{{' > "${h}/.gemini/antigravity-cli/settings.json"
+sha_before="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+code="0"
+run_installer "${h}" >/dev/null 2>&1 || code="$?"
+sha_after="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+if [[ "${code}" != "0" && "${sha_before}" == "${sha_after}" ]]; then
+    report ok "corrupt-refused-intact"
+else
+    report fail "corrupt-refused-intact" "exit=${code}"
+fi
+
+# 7. failed write leaves the old file intact (read-only dir blocks temp creation).
+h="$(new_home readonly)"
+mkdir -p "${h}/.gemini/antigravity-cli"
+PATH="/usr/bin:${PATH}" python3 -c '
+import json
+json.dump({"other": 1}, open("'"${h}"'/.gemini/antigravity-cli/settings.json", "w"), indent=2)
+'
+# Script seed is absent here, so pre-install it while writable, then
+# remove the stanza need... simpler: install script bytes directly.
+install --mode=0755 "${repo_root}/configuration/antigravity/statusline.py" \
+    "${h}/.gemini/antigravity-cli/statusline.py"
+sha_before="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+chmod 0555 "${h}/.gemini/antigravity-cli"
+code="0"
+run_installer "${h}" >/dev/null 2>&1 || code="$?"
+chmod 0755 "${h}/.gemini/antigravity-cli"
+sha_after="$(sha256sum "${h}/.gemini/antigravity-cli/settings.json" | cut -d' ' -f1)"
+leftovers="$(find "${h}/.gemini/antigravity-cli" -maxdepth 1 -name '.settings.json.*' | head -3)"
+if [[ "${code}" != "0" && "${sha_before}" == "${sha_after}" && -z "${leftovers}" ]]; then
+    report ok "failed-write-intact"
+else
+    report fail "failed-write-intact" "exit=${code} debris=${leftovers}"
+fi
+
+# 8. directory targets are refused; nothing is created inside them.
+h="$(new_home dirtarget)"
+mkdir -p "${h}/.gemini/antigravity-cli/statusline.py" "${h}/.gemini/antigravity-cli/settings.json"
+code="0"
+run_installer "${h}" >/dev/null 2>&1 || code="$?"
+phase_a_ok=0
+if [[ "${code}" != "0" ]] \
+    && [[ -d "${h}/.gemini/antigravity-cli/statusline.py" ]] \
+    && [[ ! -e "${h}/.gemini/antigravity-cli/statusline.py/statusline.py" ]] \
+    && [[ -d "${h}/.gemini/antigravity-cli/settings.json" ]]; then
+    phase_a_ok=1
+fi
+# Phase B: script target healthy, settings path a directory -> refused, dir intact.
+rm -rf "${h}/.gemini/antigravity-cli/statusline.py"
+install --mode=0755 "${repo_root}/configuration/antigravity/statusline.py" \
+    "${h}/.gemini/antigravity-cli/statusline.py"
+code="0"
+run_installer "${h}" >/dev/null 2>&1 || code="$?"
+if [[ "${phase_a_ok}" == "1" && "${code}" != "0" ]] \
+    && [[ -d "${h}/.gemini/antigravity-cli/settings.json" ]] \
+    && [[ ! -e "${h}/.gemini/antigravity-cli/settings.json/statusLine" ]]; then
+    report ok "directory-target-refused"
+else
+    report fail "directory-target-refused" "exit=${code} phase_a=${phase_a_ok}"
+fi
+
+echo "---- ${pass} passed, ${fail} failed ----"
+[[ "${fail}" == "0" ]]
