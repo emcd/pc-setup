@@ -51,6 +51,9 @@ RUN cargo install --root /usr/local --locked --version "${NB_MCP_VERSION}" nb-mc
 ARG LINECHECK_VERSION
 RUN cargo install --root /usr/local --locked --version "${LINECHECK_VERSION}" linecheck
 
+ARG MCP_REVOLVER_VERSION
+RUN cargo install --root /usr/local --locked --version "${MCP_REVOLVER_VERSION}" mcp-revolver
+
 ARG TARGETARCH
 ARG UV_VERSION
 ARG UV_SHA256_ARM64

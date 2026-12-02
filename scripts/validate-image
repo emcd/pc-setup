@@ -54,6 +54,7 @@ podman run --rm --userns=keep-id --env HOME=/ --env TERM=xterm-ghostty "${image_
         test "$(command -v linecheck)" = "/usr/local/bin/linecheck"
         test "$(command -v lsof)" = "/usr/bin/lsof"
         test "$(command -v ltrace)" = "/usr/bin/ltrace"
+        test "$(command -v mcp-revolver)" = "/usr/local/bin/mcp-revolver"
         test "$(command -v nano)" = "/usr/bin/nano"
         test "$(command -v nc)" = "/usr/bin/nc"
         test "$(command -v ps)" = "/usr/bin/ps"
@@ -88,6 +89,7 @@ podman run --rm --userns=keep-id "${image_tag}" \
 podman run --rm --userns=keep-id --env HOME=/tmp "${image_tag}" \
     sh -c 'fc-list | grep --quiet ": DejaVu Sans:" && fc-list | grep --quiet ": DejaVu Sans Mono:"'
 podman run --rm --userns=keep-id "${image_tag}" tmux -V | grep --quiet "${TMUX_VERSION}"
+podman run --rm --userns=keep-id "${image_tag}" mcp-revolver --version 2>&1 | grep --quiet "${MCP_REVOLVER_VERSION}"
 podman run --rm --userns=keep-id "${image_tag}" gh --version | grep --quiet "${GH_VERSION}"
 
 case "${target}" in

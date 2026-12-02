@@ -577,7 +577,7 @@ current_versions_env() {
     STUB_RUST_DIGEST="$( ( . "${root}/images/cistella/base/pins.sh" && printf '%s' "${RUST_IMAGE}" ) | sed -E 's/.*@//')"
     export STUB_OC_VERSION STUB_CODEX_TAGS STUB_PANDOC_TAG STUB_DEBIAN_DIGEST STUB_RUST_DIGEST
     local pair dist var key val
-    for pair in "emcd-agents:EMCD_AGENTS_VERSION" "hatch:HATCH_VERSION" "pre-commit:PRE_COMMIT_VERSION" "copier:COPIER_VERSION" "agentmux:AGENTMUX_VERSION" "nbspec:NBSPEC_VERSION" "nb-mcp-server:NB_MCP_VERSION" "linecheck:LINECHECK_VERSION"; do
+    for pair in "emcd-agents:EMCD_AGENTS_VERSION" "hatch:HATCH_VERSION" "pre-commit:PRE_COMMIT_VERSION" "copier:COPIER_VERSION" "agentmux:AGENTMUX_VERSION" "nbspec:NBSPEC_VERSION" "nb-mcp-server:NB_MCP_VERSION" "linecheck:LINECHECK_VERSION" "mcp-revolver:MCP_REVOLVER_VERSION"; do
         dist="${pair%%:*}"; var="${pair##*:}"
         key="$(printf '%s' "${dist}" | tr 'a-z-' 'A-Z_')"
         # shellcheck disable=SC1091

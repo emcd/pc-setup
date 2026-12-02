@@ -850,6 +850,7 @@ discover_crate agentmux AGENTMUX_VERSION
 discover_crate nbspec NBSPEC_VERSION
 discover_crate nb-mcp-server NB_MCP_VERSION
 discover_crate linecheck LINECHECK_VERSION
+discover_crate mcp-revolver MCP_REVOLVER_VERSION
 
 # --- staleness via build labels ---------------------------------------------
 # An image is stale when its pc-setup.refresh-pins label is missing or
