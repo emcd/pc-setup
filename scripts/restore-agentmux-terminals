@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# Restore the operator's GNOME Terminal layout after a reboot or
+# maintenance window: start the R&D relays, `agentmux up` each local
+# production bundle, wait for every session to exist, then open one
+# GNOME Terminal window per group with one tab per session attached
+# to its tmux session.
+#
+# Usage: restore-agentmux-terminals [--dry-run] [--window "BUNDLE [BUNDLE ...]"]
+#   Repeat --window once per window; each flag takes ONE quoted group
+#   argument holding space-separated TABs. TAB (BUNDLE) is [relay:]bundle.
+#   relay is rnd-main (config agentmux-rnd) or rnd-qa (config
+#   agentmux-rnd-qa); no relay means the local ~/.config/agentmux tree. Each bundle gets exactly one tab attached
+#   to the FIRST session in its bundle definition -- no per-session
+#   roster to maintain; reordering a definition retargets its tab.
+#   Without --window flags the built-in default layout below is used.
+#   --dry-run prints the relay/up/terminal invocations without
+#   running them.
+#
+# Default layout (one tab per bundle, first session each):
+#   1: infrastructure, rust-foundation, python-foundation, notebook
+#   2: litrpg, conlang
+#   3: rnd-main:agentux, rnd-qa:agentux, libraries, ai-applications
+#   4: arbor, ai-experiments
+#
+# Review gate: do not execute this script (even --dry-run counts as
+# execution for review purposes) until the operator has reviewed it.
+
+set -eu -o pipefail
+
+config_home="${XDG_CONFIG_HOME:-${HOME}/.config}"
+local_config="${config_home}/agentmux"
+local_state="${XDG_STATE_HOME:-${HOME}/.local/state}/agentmux"
+dry_run=0
+
+for cmd in gnome-terminal tmux agentmux python3 systemctl; do
+    command -v "${cmd}" >/dev/null 2>&1 \
+        || { echo "error: required command not found: ${cmd}" >&2; exit 1; }
+done
+
+DEFAULT_WINDOWS=(
+    "infrastructure rust-foundation python-foundation notebook"
+    "litrpg conlang"
+    "rnd-main:agentux rnd-qa:agentux libraries ai-applications"
+    "arbor ai-experiments"
+)
+
+windows=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run) dry_run=1; shift ;;
+        --window)
+            [[ $# -ge 2 ]] || { echo "error: --window needs one quoted group argument (\"BUNDLE [BUNDLE ...]\")" >&2; exit 1; }
+            windows+=("$2")
+            shift 2
+            ;;
+        -h|--help)
+            sed -n '2,20p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument $1 (use --window)" >&2
+            exit 1
+            ;;
+    esac
+done
+if [[ "${#windows[@]}" -eq 0 ]]; then
+    windows=("${DEFAULT_WINDOWS[@]}")
+fi
+
+# Resolve each TAB to a full record: window index, title, working dir,
+# tmux socket, tmux session, relay name ("" for local), bundle name.
+# NUL-separated, one record per line-group:
+# widx \0 title \0 dir \0 sock \0 sid \0 relay \0 bundle \0 ...
+resolve_tabs() {
+    LOCAL_CONFIG="${local_config}" LOCAL_STATE="${local_state}" \
+    HOME_DIR="${HOME}" python3 - <<'PYEOF'
+import os
+import sys
+import tomllib
+
+RELAYS = {
+    "rnd-main": ("agentmux-rnd", "agentmux-rnd"),
+    "rnd-qa": ("agentmux-rnd-qa", "agentmux-rnd-qa"),
+}
+
+def config_state(relay):
+    home = os.environ["HOME_DIR"]
+    if not relay:
+        return (os.environ["LOCAL_CONFIG"], os.environ["LOCAL_STATE"])
+    try:
+        cfg, st = RELAYS[relay]
+    except KeyError:
+        raise SystemExit(f"error: unknown relay {relay!r}")
+    return (os.path.join(home, ".config", cfg),
+            os.path.join(home, ".local", "state", st))
+
+groups = sys.argv[1:]
+for widx, group in enumerate(groups):
+    for tab in group.split():
+        parts = tab.split(":")
+        if len(parts) == 2:
+            relay, bundle = parts
+        elif len(parts) == 1:
+            relay, bundle = None, parts[0]
+        else:
+            raise SystemExit(f"error: bad TAB {tab!r}, want [relay:]bundle")
+        cfg_dir, state_dir = config_state(relay)
+        try:
+            with open(os.path.join(cfg_dir, "bundles", bundle + ".toml"), "rb") as fh:
+                data = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise SystemExit(f"error: cannot read bundle {bundle!r}: {exc}")
+        sessions = data.get("sessions", [])
+        if not sessions or "id" not in sessions[0]:
+            raise SystemExit(f"error: bundle {bundle!r} has no first session")
+        info = sessions[0]
+        sid = info["id"]
+        title = f"{bundle}: {info.get('name', sid)}"
+        workdir = info.get("directory") or os.environ["HOME_DIR"]
+        sock = os.path.join(state_dir, "bundles", bundle, "tmux.sock")
+        # GNOME Terminal --command parses with GLib shell argv parsing,
+        # which cannot read bash printf %q ANSI-C ($'...') forms emitted
+        # for control characters. Reject them here (before any start),
+        # so %q output below stays in backslash/quote forms GLib reads.
+        for label, value in (("title", title), ("directory", workdir),
+                             ("socket", sock), ("session", sid)):
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+                raise SystemExit(
+                    f"error: unsupported control character in {label}"
+                    f" of bundle {bundle!r}; refusing")
+        print(widx, title, workdir, sock, sid, relay or "", bundle,
+              sep="\0", end="\0")
+PYEOF
+}
+
+# Resolution must succeed before ANY side effect below (relay starts,
+# bundle ups, terminal open). A failed resolve exits here; partial rows
+# are discarded so a valid prefix plus a missing later bundle can never
+# pass the shape guards and proceed with an incomplete layout.
+tmp_tabs="$(mktemp)"
+if ! resolve_tabs "${windows[@]}" >"${tmp_tabs}"; then
+    rm -f "${tmp_tabs}"
+    exit 1
+fi
+mapfile -d '' -t rows <"${tmp_tabs}"
+rm -f "${tmp_tabs}"
+[[ "${#rows[@]}" -gt 0 ]] || { echo "error: no tabs resolved" >&2; exit 1; }
+[[ $(( ${#rows[@]} % 7 )) -eq 0 ]] || { echo "error: malformed tab records" >&2; exit 1; }
+
+run() {
+    if [[ "${dry_run}" == "1" ]]; then
+        printf '+'
+        printf ' %q' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+# Single-word serializer for GNOME Terminal --command, which parses
+# with GLib shell argv parsing: wrap in single quotes, escaping an
+# embedded apostrophe as close-quote, backslash-quote, open-quote.
+# (bash printf %q is unsuitable here: it emits ANSI-C $'...' forms for
+# non-ASCII and control characters, which GLib cannot parse.)
+glib_quote() {
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+# Relay units needed by rnd-* tabs (idempotent; already-active is a no-op).
+# Derived from validated resolver records, not the raw window strings.
+need_rnd_main=0
+need_rnd_qa=0
+i=0
+while [[ $i -lt "${#rows[@]}" ]]; do
+    case "${rows[$((i + 5))]}" in
+        rnd-main) need_rnd_main=1 ;;
+        rnd-qa) need_rnd_qa=1 ;;
+    esac
+    i=$((i + 7))
+done
+if [[ "${need_rnd_main}" == "1" ]]; then
+    run systemctl --user start agentmux-rnd
+fi
+if [[ "${need_rnd_qa}" == "1" ]]; then
+    run systemctl --user start agentmux-rnd-qa
+fi
+
+# Host every distinct local bundle; a bundle that fails to come up
+# aborts the restore before any window opens (tabs never point at
+# nothing). Relay bundles come up with their relays (verified by the
+# wait loop below); no explicit up is issued for them.
+# Bundles come from validated resolver records (relay == "" means local);
+# the raw window strings are never re-split here, so no word-splitting
+# or glob expansion applies.
+seen_up=""
+i=0
+while [[ $i -lt "${#rows[@]}" ]]; do
+    relay="${rows[$((i + 5))]}"; bundle="${rows[$((i + 6))]}"
+    i=$((i + 7))
+    [[ -z "${relay}" ]] || continue
+    case " ${seen_up} " in
+        *" ${bundle} "*) continue ;;
+    esac
+    seen_up="${seen_up} ${bundle}"
+    if ! run agentmux up "${bundle}"; then
+        echo "error: agentmux up ${bundle} failed; aborting before opening windows" >&2
+        exit 1
+    fi
+done
+
+# Wait for every tmux session to exist (bounded); attach commands
+# would otherwise flash-and-close their tabs on a slow start.
+if [[ "${dry_run}" == "0" ]]; then
+    i=0
+    while [[ $i -lt "${#rows[@]}" ]]; do
+        sock="${rows[$((i + 3))]}"; sid="${rows[$((i + 4))]}"
+        title="${rows[$((i + 1))]}"
+        waited=0
+        until tmux -S "${sock}" has-session -t "${sid}" 2>/dev/null; do
+            waited=$((waited + 1))
+            if [[ "${waited}" -ge 60 ]]; then
+                echo "error: timed out waiting for session ${title}" >&2
+                exit 1
+            fi
+            sleep 1
+        done
+        i=$((i + 7))
+    done
+fi
+
+# One gnome-terminal invocation: --window starts each window group,
+# --tab appends within it. Rows arrive window-grouped from resolve.
+# Per-terminal commands use --command (one argv element per tab), NOT a
+# trailing `-- command`: `--` ends option parsing for the whole
+# invocation (man: SYNOPSIS shows a single `[-- PROGRAM [ARG...]]`), so
+# the first `--` would swallow every later --window/--tab as command
+# args. --command is deprecated upstream for the single-command case
+# but remains the documented per-terminal binding, in the same option
+# class as the per-tab -t/--working-directory used here.
+gt_args=()
+prev_widx=""
+# Fixed child script: values arrive as $1/$2/$3, never interpolated
+# into bash source, so titles/sockets/sessions cannot inject syntax.
+attach_script='tmux -S "$1" attach-session -t "$2" || '
+attach_script+='{ echo "attach failed: $3"; exec bash; }'
+i=0
+while [[ $i -lt "${#rows[@]}" ]]; do
+    widx="${rows[$i]}"; title="${rows[$((i + 1))]}"; dir="${rows[$((i + 2))]}"
+    sock="${rows[$((i + 3))]}"; sid="${rows[$((i + 4))]}"
+    if [[ "${widx}" != "${prev_widx}" ]]; then
+        gt_args+=(--window)
+        prev_widx="${widx}"
+    else
+        gt_args+=(--tab)
+    fi
+    # Keep a failed attach visible instead of flash-closing the tab.
+    # Single-quote serialization re-splits to the exact argv under
+    # GLib parsing; embedded apostrophes are escaped by glib_quote.
+    cmd_str="$(glib_quote bash) $(glib_quote -c)"
+    cmd_str="${cmd_str} $(glib_quote "${attach_script}")"
+    cmd_str="${cmd_str} $(glib_quote attach) $(glib_quote "${sock}")"
+    cmd_str="${cmd_str} $(glib_quote "${sid}") $(glib_quote "${title}")"
+    gt_args+=(-t "${title}" --working-directory="${dir}"
+        --command "${cmd_str}")
+    i=$((i + 7))
+done
+
+run gnome-terminal "${gt_args[@]}"
