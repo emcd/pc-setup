@@ -19,7 +19,7 @@
 # Default layout (one tab per bundle, first session each):
 #   1: infrastructure, rust-foundation, python-foundation, notebook
 #   2: litrpg, conlang
-#   3: rnd-main:agentux, rnd-qa:agentux, libraries, ai-applications
+#   3: rnd-main:agentmux, rnd-qa:agentmux, libraries, ai-applications
 #   4: arbor, ai-experiments
 #
 # Review gate: do not execute this script (even --dry-run counts as
@@ -40,7 +40,7 @@ done
 DEFAULT_WINDOWS=(
     "infrastructure rust-foundation python-foundation notebook"
     "litrpg conlang"
-    "rnd-main:agentux rnd-qa:agentux libraries ai-applications"
+    "rnd-main:agentmux rnd-qa:agentmux libraries ai-applications"
     "arbor ai-experiments"
 )
 
@@ -73,7 +73,7 @@ fi
 # widx \0 title \0 dir \0 sock \0 sid \0 relay \0 bundle \0 ...
 resolve_tabs() {
     LOCAL_CONFIG="${local_config}" LOCAL_STATE="${local_state}" \
-    HOME_DIR="${HOME}" python3 - <<'PYEOF'
+    HOME_DIR="${HOME}" python3 - "$@" <<'PYEOF'
 import os
 import sys
 import tomllib
