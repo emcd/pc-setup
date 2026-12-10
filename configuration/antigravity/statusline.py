@@ -154,18 +154,26 @@ def select_quota_buckets(data: dict) -> list[tuple[str, dict]]:
     model = data.get("model") or {}
     model_text = f"{model.get('id', '')} {model.get('display_name', '')}".lower()
 
-    # Prefer buckets matching the active model family (e.g. gemini vs claude/gpt).
+    # Prefer buckets matching the active model family (e.g. gemini-* vs 3p-*).
     family = None
-    if "gemini" in model_text:
+    token_groups: list[tuple[str, ...]] = []
+    if "gemini" in model_text or "orchestrator" in model_text:
         family = "gemini"
+        token_groups = [("gemini",)]
     elif "claude" in model_text or "anthropic" in model_text:
-        family = "claude"
+        family = "3p"
+        token_groups = [("claude",), ("3p", "third_party", "third-party")]
     elif "gpt" in model_text or "openai" in model_text:
-        family = "gpt"
+        family = "3p"
+        token_groups = [("gpt",), ("3p", "third_party", "third-party")]
 
     matched = active
-    if family:
-        fam_matches = [(k, v) for k, v in active if family in k.lower()]
+    for tokens in token_groups:
+        fam_matches = [
+            (k, v)
+            for k, v in active
+            if any(tok in k.lower() for tok in tokens)
+        ]
         if fam_matches:
             matched = fam_matches
             # If both pro and flash buckets exist for Gemini, narrow to the active tier
@@ -181,6 +189,7 @@ def select_quota_buckets(data: dict) -> list[tuple[str, dict]]:
                     ]
                     if narrowed:
                         matched = narrowed
+            break
 
     return matched
 
@@ -197,7 +206,7 @@ def classify_bucket(key: str, info: dict) -> tuple[int, str]:
             return (0, "5h")
         if reset_s > 86_400:
             return (1, "wk")
-    short = re.sub(r"^(gemini|claude|gpt)[-_]?", "", lk) or lk
+    short = re.sub(r"^(gemini|claude|gpt|3p|third[-_]?party)[-_]?", "", lk) or lk
     return (2, short)
 
 
