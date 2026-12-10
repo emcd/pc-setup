@@ -1,6 +1,6 @@
 # OpenCode: Standard agent seat
 
-image = 'cistella/opencode:local'
+image = 'localhost/cistella/opencode:local'
 container-home = '{{environment:HOME}}'
 command = ['opencode', '--standalone']
 environment-acceptances = [

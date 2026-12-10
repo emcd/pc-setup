@@ -1,6 +1,6 @@
 # Antigravity CLI: Standard agent seat
 
-image = 'cistella/antigravity:local'
+image = 'localhost/cistella/antigravity:local'
 container-home = '{{environment:HOME}}'
 command = ['agy']
 environment-acceptances = [

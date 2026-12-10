@@ -1,6 +1,6 @@
 # Cistella Maintainer: Privileged seat for Cistella development
 
-image = 'cistella/opencode:local'
+image = 'localhost/cistella/opencode:local'
 container-home = '{{environment:HOME}}'
 command = ['opencode', '--standalone']
 environment-acceptances = [

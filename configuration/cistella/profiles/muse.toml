@@ -1,6 +1,6 @@
 # Muse Code: Standard agent seat
 
-image = 'cistella/muse:local'
+image = 'localhost/cistella/muse:local'
 container-home = '{{environment:HOME}}'
 command = ['muse']
 environment-acceptances = [

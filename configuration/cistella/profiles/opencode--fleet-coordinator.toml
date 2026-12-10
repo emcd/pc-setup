@@ -1,6 +1,6 @@
 # Coordinator: Engineer + control of Agentmux and Cistella configuration
 
-image = 'cistella/opencode:local'
+image = 'localhost/cistella/opencode:local'
 container-home = '{{environment:HOME}}'
 command = ['opencode', '--standalone']
 environment-acceptances = [

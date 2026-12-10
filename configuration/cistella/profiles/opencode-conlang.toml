@@ -1,6 +1,6 @@
 # Conlang: standard seat on the documents image
 
-image = 'cistella/opencode-pandoc:local'
+image = 'localhost/cistella/opencode-pandoc:local'
 container-home = '{{environment:HOME}}'
 command = ['opencode', '--standalone']
 environment-acceptances = [

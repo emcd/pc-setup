@@ -1,6 +1,6 @@
 # AI Workbench: ai-experiments team seat (opencode-aiwb image)
 
-image = 'cistella/opencode-aiwb:local'
+image = 'localhost/cistella/opencode-aiwb:local'
 container-home = '{{environment:HOME}}'
 command = ['opencode', '--standalone']
 environment-acceptances = [
