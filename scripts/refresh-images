@@ -1084,6 +1084,17 @@ for name in ${stale_images}; do
     esac
 done
 
+# GC dangling images orphaned by the retag-and-rebuild above. Keeps
+# :previous rollback tags and in-use images: prune without -a only
+# removes untagged images. Prune failure warns only: images already
+# converged and validated, so a GC miss costs disk, never correctness.
+if prune_out="$(podman image prune -f 2>&1)"; then
+    reclaimed="$(printf '%s\n' "${prune_out}" | grep -o 'Total reclaimed space: .*' || true)"
+    echo "pruned dangling images (${reclaimed:-log unavailable})"
+else
+    echo "warning: dangling image prune failed; continuing" >&2
+fi
+
 trap 'rm -rf "${workdir}"' EXIT
 
 cat <<'EOF'

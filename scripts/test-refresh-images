@@ -356,6 +356,13 @@ case "${cmd}" in
         sub="$1"; shift
         case "${sub}" in
             exists) [[ -n "$(tag_id "$1")" ]] ;;
+            prune)
+                echo "prune $*" >> "${st}/prunelog"
+                if [[ -e "${st}/fail_prune" ]]; then
+                    exit 1
+                fi
+                echo "Total reclaimed space: 0B"
+                ;;
             inspect)
                 fmt=""; tag=""
                 prev=""
@@ -2321,6 +2328,44 @@ if [[ "${code}" == "2" && "${check_pins}" == "${before_pins}" ]] \
     report ok "aiwb-absent-tag-refused"
 else
     report fail "aiwb-absent-tag-refused" "exit=${code}/${code2} builds=${builds}"
+fi
+
+# 65. apply prunes dangling images after a successful rebuild.
+r="$(new_case apply-prunes-dangling-after-rebuild)"
+seed_images "${r}"
+current_versions_env "${r}"
+echo "# lane probe" >> "${r}/images/cistella/opencode-aiwb/Containerfile"
+code="0"
+: > "${r}/state/prunelog"
+CURL_MODE=ok PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+if [[ "${code}" == "0" ]] \
+    && grep -q "^prune " "${r}/state/prunelog" \
+    && grep -q "pruned dangling images" "${r}/stdout"; then
+    report ok "apply-prunes-dangling-after-rebuild"
+else
+    report fail "apply-prunes-dangling-after-rebuild" "exit=${code}"
+fi
+
+# 66. prune failure warns but does not fail the apply: images already
+#     converged and validated, so a GC miss costs disk, never correctness.
+r="$(new_case apply-prune-failure-warns-and-succeeds)"
+seed_images "${r}"
+current_versions_env "${r}"
+echo "# lane probe" >> "${r}/images/cistella/opencode-aiwb/Containerfile"
+code="0"
+: > "${r}/state/prunelog"
+touch "${r}/state/fail_prune"
+CURL_MODE=ok PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+if [[ "${code}" == "0" ]] \
+    && grep -q "^prune " "${r}/state/prunelog" \
+    && grep -q "warning: dangling image prune failed" "${r}/stderr"; then
+    report ok "apply-prune-failure-warns-and-succeeds"
+else
+    report fail "apply-prune-failure-warns-and-succeeds" "exit=${code}"
 fi
 
 echo "---- ${pass} passed, ${fail} failed ----"
