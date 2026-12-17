@@ -26,15 +26,15 @@ id = 'muse'
     [coders.tmux]
     initial-command = "cistella conduct --profile muse --project-name {{project-name}} --label agentmux.session={{bundle-session-id}} --supplement bundle-name={{bundle-name}} --session-directory {{session-directory}}:{{session-directory}} -- muse --yolo"
     resume-command = "cistella conduct --profile muse --project-name {{project-name}} --label agentmux.session={{bundle-session-id}} --supplement bundle-name={{bundle-name}} --session-directory {{session-directory}}:{{session-directory}} -- muse --yolo resume {{coder-session-id}}"
-    # Frame: ─── divider, ❯ input row (cursor idles in column 3 when empty),
-    # ─── divider, two-space-indented model/context info row. The compose-text
-    # guard is delegated to prompt-idle-column (cursor check below), not the
-    # regex. Fixes issues/relay/58 defect 2: the prior strict regex
-    # required a blank ┃ line above the info row, which false-negatived on
-    # sidebar-wrapping layouts (api@agentmux-aux wraps its working-directory
-    # path into the input area). pty@c145365 into eb146fa, 2026-07-30.
-    prompt-regex = '(?m)^─{20,}\n❯.*\n─{20,}\n\s{2}\S.*$'
-    prompt-inspect-lines = 5
+    # Readiness here means DELIVERABLE, not idle: the regex matches the
+    # idle sandwich (divider, ❯ row, divider, two-space info row) in both
+    # collapsed and panel-expanded shapes; busy-vs-idle discrimination
+    # during tool execution is NOT provided by regex or idle-column
+    # (observed identical frames), delivery correctness there rests on
+    # queueing/dwell semantics. Fixes the panel-expanded false-negative
+    # (intervening `main · ↓ to select`/watcher rows below the divider).
+    prompt-regex = '(?m)^─{20,}\n❯.*\n─{20,}\n(?:.*↓ to select\n(?:.*\n)*?)?\s{2}\S+ · .*$'
+    prompt-inspect-lines = 12
     prompt-idle-column = 2
 
 [[coders]]
