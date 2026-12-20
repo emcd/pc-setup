@@ -167,6 +167,21 @@ host-source = '~/.ssh'
 container-target = '{{core:container-home}}/.ssh'
 mode = 'ro'
 
+# Confined HF credential: raw read-only token file mounted where
+# huggingface_hub/hf CLI read it natively. Provisioning order
+# (fresh installs too): create
+# ~/.config/SECRET-VARIABLES/huggingface.token (0600, raw token)
+# BEFORE first LitRPG seat launch — operator disposition
+# 2026-12-20 accepts this prerequisite for all LitrPG launches.
+# Deliberately NOT an environment-acceptance (no relay env, no
+# Quadlet plaintext copies). Rollback order: remove this mount
+# block first; only then may the token file be deleted. Never
+# delete the token file while this mount remains.
+[[mounts]]
+host-source = '~/.config/SECRET-VARIABLES/huggingface.token'
+container-target = '{{core:container-home}}/.cache/huggingface/token'
+mode = 'ro'
+
 ## Collections
 
 [[mounts]]
