@@ -66,12 +66,17 @@ Candidates (revisions recorded at pull time in the engine notes):
   serving `meta-models/Muse-Glimmer-1.5-30B-NVFP4` (revision
   recorded at pull) with the paired DFlash-2 draft
   (`meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant`), text-only.
-  Vendor basis (accessed 2026-12-20): Meta's Run inference docs
-  (`dev.meta.ai/docs/muse-glimmer/deploy`) list DGX Spark as
-  supported for NVFP4 with this dedicated image, and an independent
-  DGX Spark writeup (Classmethod, 2026-12-19, updated 2026-12-20)
-  ran the same image+checkpoint on one GB10. Vendor support is
-  not local serving proof on this unit — spike 1.2 decides that.
+  Vendor basis (accessed 2026-12-20): the official vLLM recipe
+  for Muse-Glimmer-1.5-30B
+  (`recipes.vllm.ai/meta-models/Muse-Glimmer-1.5-30B`) lists DGX
+  Spark as supported for NVFP4 with this dedicated image and its
+  paired draft; Meta's Run inference docs
+  (`dev.meta.ai/docs/muse-glimmer/deploy`) describe supported
+  runtimes generally. An independent DGX Spark writeup
+  (Classmethod, 2026-12-19, updated 2026-12-20) ran the same
+  image+checkpoint on one GB10. Vendor support is not local
+  serving proof on this unit — spike 1.2 decides that, and its
+  receipt is retained at `evidence/glimmer-spike-1.1-1.2.md`.
   The original candidate, Meta's `muse-inference`
   engine, is **deferred**: spike 1.1 found no Linux aarch64 wheel
   (PyPI ships x86_64/macOS only, no release wheels; a source build
@@ -367,10 +372,11 @@ authorization; approving this proposal does not authorize it.
 
 ## Open Questions
 
-- GB10 (CC 12.1) vs. NVFP4's documented SM120 target — Meta's vLLM
-  recipe lists DGX Spark as supported for NVFP4 with the dedicated
-  image. **Pending spike 1.2 smoke receipt on this unit**; vendor
-  support is not local serving proof.
+- GB10 (CC 12.1) vs. NVFP4's documented SM120 target — resolved
+  for smoke purposes by the retained local receipt
+  (`evidence/glimmer-spike-1.1-1.2.md`, 2026-12-20: NVFP4+draft
+  served, chat and structured tool call passed on this unit).
+  Capacity (1.3) and quality (1.5) remain unproven.
 - Does vLLM serve Qwen4-35B-A3B NVFP4 with the `qwen3_coder` tool
   parser and a stock reasoning parser, or is a custom plugin
   needed?
