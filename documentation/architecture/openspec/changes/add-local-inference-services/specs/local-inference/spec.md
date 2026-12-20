@@ -14,14 +14,17 @@ and at most one model SHALL be resident at a time.
 - **THEN** the first is stopped and confirmed terminated (see the lifecycle requirement) before the second loads weights
 
 ### Requirement: Glimmer serving candidates and promotion gate
-Muse Glimmer 1.5 SHALL be piloted on `muse-inference` with the INT4
-text checkpoint (`meta-models/Muse-Glimmer-1.5-30B-ExecuTorch`,
-revision recorded at pull). INT4 is a bounded feasibility pilot
+Muse Glimmer 1.5 SHALL be piloted on the vLLM dedicated
+`muse-glimmer-15` image serving the NVFP4 checkpoint
+(`meta-models/Muse-Glimmer-1.5-30B-NVFP4`, revision recorded at
+pull), text-only with DFlash-2. (Meta's `muse-inference` engine
+is deferred: it ships no Linux aarch64 packaging.) NVFP4 is a
+bounded feasibility pilot
 under an operator-approved exception to the 8-bit precision floor;
 promotion to the serving default SHALL require passing the quality
 gate (structured tool parsing 4/4, coding build, bug repair — all
 binary criteria) and the capacity gate, plus re-approval of the
-INT4 exception. On gate failure there SHALL be no promotion. A
+NVFP4 exception. On gate failure there SHALL be no promotion. A
 fallback engine (e.g. vLLM BF16) SHALL be qualified separately
 against the same gates and SHALL NOT be treated as a
 precision-only variation of the pilot candidate.

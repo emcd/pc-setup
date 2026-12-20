@@ -61,12 +61,22 @@ precision-only comparison.
 
 Candidates (revisions recorded at pull time in the engine notes):
 
-- **G-A (pilot):** `muse-inference` (version pinned and recorded at
-  spike start) serving Glimmer 1.5 `cuda-int4-text` checkpoint from
-  `meta-models/Muse-Glimmer-1.5-30B-ExecuTorch` @
-  `e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9` (recorded 2026-12-19).
-  Vendor-supported path (DFlash-2, native tool format,
-  reasoning-effort handling, OpenCode launcher).
+- **G-A (pilot, revised 2026-12-20):** vLLM dedicated image
+  `vllm/vllm-openai:muse-glimmer-15` (digest recorded at pull)
+  serving `meta-models/Muse-Glimmer-1.5-30B-NVFP4` (revision
+  recorded at pull) with the paired DFlash-2 draft
+  (`meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant`), text-only.
+  Vendor basis (accessed 2026-12-20): Meta's Run inference docs
+  (`dev.meta.ai/docs/muse-glimmer/deploy`) list DGX Spark as
+  supported for NVFP4 with this dedicated image, and an independent
+  DGX Spark writeup (Classmethod, 2026-12-19, updated 2026-12-20)
+  ran the same image+checkpoint on one GB10. Vendor support is
+  not local serving proof on this unit — spike 1.2 decides that.
+  The original candidate, Meta's `muse-inference`
+  engine, is **deferred**: spike 1.1 found no Linux aarch64 wheel
+  (PyPI ships x86_64/macOS only, no release wheels; a source build
+  needs a CUDA toolkit install plus an unproven ExecuTorch
+  arm64-CUDA build). Revisit if Meta ships arm64 packaging.
 - **G-B (fallback, separately qualified):** vLLM serving Glimmer BF16
   (`meta-models/Muse-Glimmer-1.5-30B`, revision recorded at pull).
   Requires its own parser spike (custom plugin likely, per the
@@ -94,19 +104,27 @@ Pass requires QG-1 (4/4), QG-2, and QG-3. Any failure means **no
 promotion**: the candidate stays pilot-only and the fallback gets
 its own spike and decision.
 
+**Qualification receipt.** Every gate result is recorded in the
+engine notes bound to the exact serving identity: container image
+digest, main checkpoint revision, draft checkpoint revision
+(where applicable), engine version, and parser configuration
+(reasoning/tool parser names, generation-config mode, sampling
+defaults). A receipt missing any binding field does not count as
+qualification evidence for that candidate.
+
 **Precision floor (fleet-wide for this proposal).** The operator
 preference is 8-bit minimum, 16-bit preferred, and it applies to
 every candidate for either model — Glimmer and Qwen alike.
 Sub-floor candidates are pilot-only under an explicit
-operator-approved exception: G-A INT4 and Q-A NVFP4 both sit
+operator-approved exception: G-A NVFP4 and Q-A NVFP4 both sit
 under the floor, as would any sub-Q8 GGUF fallback. Passing the
 quality gate does **not** by itself waive the floor. Promoting a
 sub-floor candidate to the serving default requires passing both
 gates plus re-approval of the exception at promotion time;
 otherwise an in-floor candidate (BF16, FP8-class, or Q8-class
 GGUF) must pass the same gates. NVFP4 is documented SM120-only;
-GB10 is CC 12.1, so INT4 is the default Glimmer variant until
-verified otherwise.
+GB10 is CC 12.1; NVFP4 support on GB10 is covered by the
+vLLM recipe's DGX Spark listing for the dedicated image.
 
 Alternative considered: Ollama for both models. Rejected as
 primary (GGUF path unverified for Glimmer); retained as Q-B.
@@ -260,8 +278,9 @@ superseded by this section.
 ### Storage on XDG paths; no HF token initially
 
 vLLM weights stay in the existing `~/.cache/huggingface` mount.
-`muse-inference` checkpoints go under `~/.local/share/` (confirm
-its default cache path at install). If Ollama is ever introduced,
+Glimmer NVFP4 weights and draft download into the same HF cache
+(vLLM) — no separate checkpoint tree. (`muse-inference`'s own
+cache path is deferred work, tracked in pc-setup:issues/4.) If Ollama is ever introduced,
 `OLLAMA_MODELS=%h/.local/share/ollama/models` keeps it XDG-clean.
 Both model repos are ungated Apache-2.0 and prior anonymous
 downloads worked, so no token ships initially; when one is needed
@@ -295,9 +314,9 @@ authorization; approving this proposal does not authorize it.
 ## Risks / Trade-offs
 
 - [KV bytes/token estimates are wrong] → Measure at pilot startup
-  (vLLM reports KV pool size; muse-inference exposes KV storage
-  config) and resize the pool before setting provider limits.
-- [INT4 Glimmer quality insufficient] → No promotion (quality
+  (vLLM reports KV pool size and capacity at startup) and resize
+  the pool before setting provider limits.
+- [NVFP4 Glimmer quality insufficient] → No promotion (quality
   gate binds). vLLM BF16 fallback proceeds only as a separately
   qualified candidate (own parser spike, own capacity proof,
   own decision), accepting the larger memory cost.
@@ -311,9 +330,9 @@ authorization; approving this proposal does not authorize it.
   stop-before-load mutual exclusion, the ≥16 GiB headroom gate
   under the named fleet load, and an explicit total-footprint
   budget; operator can down bundles to enlarge it.
-- [Deep links to vendor tooling churn] → `muse-inference` is new;
-  pin the version in the venv and keep the unit's ExecStart
-  explicit so upgrades are deliberate.
+- [Deep links to vendor tooling churn] → The dedicated
+  `muse-glimmer-15` image is new; pin it by digest in configs and
+  keep unit `ExecStart` explicit so upgrades are deliberate.
 - [Parser gaps for Qwen4-35B reasoning/tool formats] → Reuse the
   Nemotron custom-plugin pattern under `inference/parsers/` if
   stock parsers mis-split reasoning.
@@ -322,7 +341,7 @@ authorization; approving this proposal does not authorize it.
 
 1. Spikes first, live-only, no repo reorganization yet (each under
    its own operator authorization): record candidate revisions;
-   muse-inference pull+serve+smoke (INT4 text variant); run the
+   pull the vLLM muse-glimmer-15 image + NVFP4 checkpoint and smoke-test serve; run the
    quality gate (QG-1..3); per-candidate capacity acceptance
    (four overlapping sessions at the candidate allowance driven
    to full resident allowance with residency/eviction evidence,
@@ -332,7 +351,7 @@ authorization; approving this proposal does not authorize it.
    `inference/parsers/`); re-point live copies under
    `~/.config/vllm/`; bind the migrated Nemotron Compose port to
    `127.0.0.1`; verify the Nemotron path still comes up.
-3. Add engine configs (muse-inference venv + unit, Qwen4 vLLM
+3. Add engine configs (Glimmer vLLM NVFP4 compose + unit, Qwen4 vLLM
    compose — sized from Qwen's own capacity spike, never
    Glimmer's), systemd units with the lifecycle guards, and
    OpenCode provider stanzas live-first; sync seeds back after
@@ -348,14 +367,16 @@ authorization; approving this proposal does not authorize it.
 
 ## Open Questions
 
-- GB10 (CC 12.1) vs. the NVFP4 variant's documented SM120-only
-  support — does `muse-inference pull` select INT4 automatically,
-  and does Glimmer NVFP4 run correctly if forced?
+- GB10 (CC 12.1) vs. NVFP4's documented SM120 target — Meta's vLLM
+  recipe lists DGX Spark as supported for NVFP4 with the dedicated
+  image. **Pending spike 1.2 smoke receipt on this unit**; vendor
+  support is not local serving proof.
 - Does vLLM serve Qwen4-35B-A3B NVFP4 with the `qwen3_coder` tool
   parser and a stock reasoning parser, or is a custom plugin
   needed?
-- What is muse-inference's pull cache path and per-session memory
-  accounting under concurrent sessions?
+- How does the Glimmer vLLM image expose per-session KV residency
+  and eviction/preemption counters under concurrent sessions
+  (needed by the capacity acceptance evidence)?
 - Does the installed OpenCode version accept the current docs'
   `providers`/`package` schema, or must the repo's existing
   `provider`/`npm` form be kept?

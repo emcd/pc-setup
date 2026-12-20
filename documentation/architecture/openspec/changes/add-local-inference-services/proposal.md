@@ -14,9 +14,11 @@ without a standing memory reservation against the seat fleet.
   into `inference/{engines,systemd,parsers}` (vLLM compose files under
   `inference/engines/vllm/`), migrating the live copies deployed under
   `~/.config/vllm/` in the same change.
-- Add a Muse Glimmer 1.5 serving path via Meta's `muse-inference`
-  engine (ExecuTorch checkpoints, OpenAI-shaped HTTP API, DFlash-2
-  speculative decoding), piloted before committing to it.
+- Add a Muse Glimmer 1.5 serving path via the dedicated vLLM
+  `muse-glimmer-15` image serving the NVFP4 checkpoint with the
+  DFlash-2 draft (Meta's `muse-inference` engine deferred: it
+  ships no Linux aarch64 packaging), piloted before committing
+  to it.
 - Add a Qwen4-35B-A3B serving path via vLLM using a quantized
   checkpoint (the canonical BF16 repo is 113 GB and cannot co-reside
   with anything else on this host).

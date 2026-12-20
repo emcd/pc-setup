@@ -1,11 +1,10 @@
 ## 1. Spikes (live-only, before any reorganization)
 
-- [ ] 1.1 Install `muse-inference` into a uv venv with a pinned, recorded version; pull the Glimmer 1.5 INT4 text variant
-    (`meta-models/Muse-Glimmer-1.5-30B-ExecuTorch` @ `e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9`); record checkpoint cache path, sizes, and revisions
-- [ ] 1.2 Serve Glimmer locally; smoke-test `/v1/chat/completions` (plain chat, `reasoning_effort`, and a structured tool call); record whether NVFP4 is auto-selected or refused on GB10
+- [ ] 1.1 Pull the vLLM dedicated image `vllm/vllm-openai:muse-glimmer-15` (record digest) and the Glimmer NVFP4 checkpoint plus DFlash-2 draft (`meta-models/Muse-Glimmer-1.5-30B-NVFP4`, `-NVFP4-assistant`; record revisions, sizes, cache paths). (`muse-inference` deferred: no Linux aarch64 wheel exists — spike finding 2026-12-20.)
+- [ ] 1.2 Serve Glimmer locally via the dedicated vLLM image; smoke-test `/v1/chat/completions` (plain chat, `reasoning_effort`, structured tool call); record parser flags used (`muse` vs `muse_glimmer`) and startup KV capacity figures
 - [ ] 1.3 Glimmer capacity acceptance: admit four distinct overlapping sessions at the 1,048,576-token candidate allowance; fill each prompt to allowance minus reserved output R, then generate up to R tokens ending with the continuation + recall probe so peak residency equals the allowance with no tokens beyond it; require engine residency accounting, zero evictions/preemptions, and correct in-reserve probes; record KV bytes/token, cgroup footprint against the 64 GiB cap, and minimum sampled `MemAvailable` headroom — absence of either residency or eviction evidence leaves the limit unproven (behaviorally-sustained fallback only, under recorded operator scope decision)
 - [ ] 1.4 Seat→host reachability spike (fail-closed): from an authorized disposable seat-like fixture in the supported network mode, prove a successful completion request to a loopback-bound host server plus loopback-only listener evidence (`ss -ltnp`); if unproven, record host-only completion and defer seat integration
-- [ ] 1.5 Quality gate under the INT4 pilot exception: QG-1 tool parsing 4/4 structured, QG-2 coding build test suite passes, QG-3 seeded-bug repair passes with only expected files changed; any failure means no promotion and the BF16 fallback requires its own spike and decision
+- [ ] 1.5 Quality gate under the NVFP4 pilot exception: QG-1 tool parsing 4/4 structured, QG-2 coding build test suite passes, QG-3 seeded-bug repair passes with only expected files changed; any failure means no promotion and the BF16 fallback requires its own spike and decision
 
 ## 2. Repository reorganization
 
@@ -14,7 +13,7 @@
 
 ## 3. Engine configurations
 
-- [ ] 3.1 Add the muse-inference environment definition and checkpoint pin under `inference/engines/muse-inference/`
+- [ ] 3.1 Add the Glimmer vLLM engine definition and checkpoint/image pins under `inference/engines/vllm/`
 - [ ] 3.2 Qwen capacity spike: pull `nvidia/Qwen4-35B-A3B-NVFP4` (record revision; sub-floor pilot under the precision exception), serve with vLLM, and run Qwen's own resident-at-limit four-session acceptance (residency accounting, zero evictions/preemptions, continuation + recall per session) under the named fleet load, the 64 GiB footprint cap, and the headroom gate — proven from Qwen measurements only, never Glimmer's
 - [ ] 3.3 Add the Qwen4-35B-A3B vLLM Compose file (NVFP4 checkpoint, tool-call parser, context/num-seqs sizing from task 3.2) under `inference/engines/vllm/docker/`
 - [ ] 3.4 Add or adapt reasoning/tool parser plugins under `inference/parsers/` if stock parsers mis-split either model
@@ -32,5 +31,5 @@
 
 ## 6. Documentation
 
-- [ ] 6.1 Record measured KV bytes/token, resident-memory figures, and the INT4-vs-BF16 decision in `inference/engines/` README notes
+- [ ] 6.1 Record measured KV bytes/token, resident-memory figures, and the NVFP4-vs-BF16 decision in `inference/engines/` README notes, with qualification receipts bound to image digest, main + draft checkpoint revisions, engine version, and parser configuration
 - [ ] 6.2 Update the root README's local-inference section (engines, units, storage layout, how to start/stop models)
