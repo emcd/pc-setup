@@ -1,7 +1,7 @@
 # ComfyUI (pinned container)
 
 Reproducible ComfyUI server for GUI use and agent-managed image generation.
-Pinned: ComfyUI v0.44.0 (`2c75dc1`), torch 2.15.0 + torchao 0.18.0 +
+Pinned: ComfyUI v0.48.2 (`d17e3b6`), torch 2.15.0 + torchao 0.18.0 +
 torchvision 0.29.2 against cu130/CUDA 13, base
 `nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318ef...`.
 See `pins.sh` for exact pins; bump there and rebuild.
