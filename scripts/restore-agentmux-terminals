@@ -257,8 +257,11 @@ gt_args=()
 prev_widx=""
 # Fixed child script: values arrive as $1/$2/$3, never interpolated
 # into bash source, so titles/sockets/sessions cannot inject syntax.
-attach_script='tmux -S "$1" attach-session -t "$2" || '
-attach_script+='{ echo "attach failed: $3"; exec bash; }'
+# When attach exits -- detach (0) or failure (non-zero) -- fall back
+# to a login shell instead of closing the tab. No tmux autostart
+# exists in the operator profiles, so --login cannot loop back in.
+attach_script='tmux -S "$1" attach-session -t "$2" || echo "attach failed: $3"; '
+attach_script+='exec bash --login'
 i=0
 while [[ $i -lt "${#rows[@]}" ]]; do
     widx="${rows[$i]}"; title="${rows[$((i + 1))]}"; dir="${rows[$((i + 2))]}"
