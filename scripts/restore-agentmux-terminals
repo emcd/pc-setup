@@ -27,6 +27,11 @@
 
 set -eu -o pipefail
 
+# Bundle bring-up takes minutes; say where we are so a slow step is
+# not mistaken for a hang. On interrupt, say what state we left behind.
+trap 'printf "interrupted -- bundles already started remain up; re-running restores the bundles idempotently, but if interrupted while windows were opening, check for already-open windows first.\n" >&2; exit 130' INT
+progress() { printf '%s\n' "$*"; }
+
 config_home="${XDG_CONFIG_HOME:-${HOME}/.config}"
 local_config="${config_home}/agentmux"
 local_state="${XDG_STATE_HOME:-${HOME}/.local/state}/agentmux"
@@ -179,10 +184,14 @@ while [[ $i -lt "${#rows[@]}" ]]; do
     i=$((i + 7))
 done
 if [[ "${need_rnd_main}" == "1" ]]; then
+    progress "starting relay agentmux-rnd"
     run systemctl --user start agentmux-rnd
+    progress "relay agentmux-rnd active"
 fi
 if [[ "${need_rnd_qa}" == "1" ]]; then
+    progress "starting relay agentmux-rnd-qa"
     run systemctl --user start agentmux-rnd-qa
+    progress "relay agentmux-rnd-qa active"
 fi
 
 # Host every distinct local bundle; a bundle that fails to come up
@@ -202,15 +211,18 @@ while [[ $i -lt "${#rows[@]}" ]]; do
         *" ${bundle} "*) continue ;;
     esac
     seen_up="${seen_up} ${bundle}"
+    progress "starting bundle ${bundle} (agentmux up)"
     if ! run agentmux up "${bundle}"; then
         echo "error: agentmux up ${bundle} failed; aborting before opening windows" >&2
         exit 1
     fi
+    progress "bundle ${bundle} up"
 done
 
 # Wait for every tmux session to exist (bounded); attach commands
 # would otherwise flash-and-close their tabs on a slow start.
 if [[ "${dry_run}" == "0" ]]; then
+    progress "waiting for $(( ${#rows[@]} / 7 )) tmux sessions"
     i=0
     while [[ $i -lt "${#rows[@]}" ]]; do
         sock="${rows[$((i + 3))]}"; sid="${rows[$((i + 4))]}"
@@ -224,6 +236,7 @@ if [[ "${dry_run}" == "0" ]]; then
             fi
             sleep 1
         done
+        progress "session ready: ${title}"
         i=$((i + 7))
     done
 fi
@@ -234,9 +247,12 @@ fi
 # trailing `-- command`: `--` ends option parsing for the whole
 # invocation (man: SYNOPSIS shows a single `[-- PROGRAM [ARG...]]`), so
 # the first `--` would swallow every later --window/--tab as command
-# args. --command is deprecated upstream for the single-command case
-# but remains the documented per-terminal binding, in the same option
-# class as the per-tab -t/--working-directory used here.
+# args. Separate per-tab `--` invocations were tested 2026-12-26 and
+# do NOT preserve grouping (each --tab opened its own window), so the
+# single-invocation --command form stands despite its deprecation
+# banner; the banner lines are filtered from stderr at run time below.
+# If GNOME Terminal removes --command, revisit (DBus NewTab or accept
+# ungrouped windows) -- there is no other grouping-capable CLI form.
 gt_args=()
 prev_widx=""
 # Fixed child script: values arrive as $1/$2/$3, never interpolated
@@ -265,4 +281,23 @@ while [[ $i -lt "${#rows[@]}" ]]; do
     i=$((i + 7))
 done
 
-run gnome-terminal "${gt_args[@]}"
+progress "opening ${#windows[@]} window(s), $(( ${#rows[@]} / 7 )) tab(s)"
+if [[ "${dry_run}" == "1" ]]; then
+    run gnome-terminal "${gt_args[@]}"
+else
+    err_file="$(mktemp)"
+    gt_rc=0
+    gnome-terminal "${gt_args[@]}" 2>"${err_file}" || gt_rc=$?
+    # Drop only the --command deprecation banner: the warning line,
+    # plus the advice line when it immediately follows that warning.
+    # Unrelated deprecations and standalone advice pass through.
+    awk '/Option .*--command.* is deprecated and might be removed/ { skip=1; next }
+         skip { skip=0; if ($0 ~ /terminate the options and put the command line/) next }
+         { print }' "${err_file}" >&2 || true
+    rm -f "${err_file}"
+    if [[ "${gt_rc}" -ne 0 ]]; then
+        echo "error: gnome-terminal exited ${gt_rc}" >&2
+        exit "${gt_rc}"
+    fi
+fi
+progress "restore complete"
