@@ -1030,6 +1030,21 @@ restore_all() {
     cp "${snap_pandoc}" "${pandoc_pins}"
     cp "${snap_litrpg}" "${litrpg_pins}"
     cp "${snap_aiwb}" "${aiwb_pins}"
+    if ! cmp -s "${snap_antigravity}" "${antigravity_pins}"; then
+        restore_tmp="$(mktemp "${antigravity_pins}.XXXXXX" 2>/dev/null || true)"
+        restored=0
+        if [[ -n "${restore_tmp}" ]] \
+            && cp -p "${snap_antigravity}" "${restore_tmp}" \
+            && mv -fT "${restore_tmp}" "${antigravity_pins}"; then
+            restored=1
+        fi
+        if [[ "${restored}" != "1" ]]; then
+            if [[ -n "${restore_tmp}" ]]; then
+                rm -f "${restore_tmp}" || true
+            fi
+            echo "warning: could not restore antigravity pins" >&2
+        fi
+    fi
     local name
     for name in ${preserved:-}; do
         podman tag "cistella/${name}:previous" "cistella/${name}:local" \

@@ -443,6 +443,24 @@ esac
 STUB
 chmod +x "${stubbin}/podman"
 
+# Stub mv: delegates to the real mv except when STUB_MV_FAIL targets
+# an antigravity pins destination, where it makes the destination
+# directory unwritable and fails (exercises restore cleanup failure).
+cat > "${stubbin}/mv" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${STUB_MV_FAIL:-}" ]]; then
+    for last in "$@"; do :; done
+    case "${last}" in
+        *antigravity/pins.sh)
+            chmod 0555 "$(dirname "${last}")" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+fi
+exec /usr/bin/mv "$@"
+STUB
+chmod +x "${stubbin}/mv"
+
 # --- case setup ---------------------------------------------------------------
 # new_case <name>: fresh fixture root + state; prints fixture path.
 new_case() {
@@ -2366,6 +2384,115 @@ if [[ "${code}" == "0" ]] \
     report ok "apply-prune-failure-warns-and-succeeds"
 else
     report fail "apply-prune-failure-warns-and-succeeds" "exit=${code}"
+fi
+
+# 67. failed AGY update restores antigravity pins: stub AGY drift
+#     changes the four antigravity pins, validation then fails;
+#     restore must return the whole antigravity pins file
+#     byte-for-byte (restore_all covers snap_antigravity).
+r="$(new_case agy-validate-fail-restores-pins)"
+seed_images "${r}"
+current_versions_env "${r}"
+cp "${r}/images/cistella/antigravity/pins.sh" "${r}/agy-pins.before"
+chmod 0444 "${r}/images/cistella/antigravity/pins.sh"
+mkdir "${r}/images/cistella/antigravity/pins.sh.restore-tmp"
+before_agy_id="$(local_id "${r}" 'cistella/antigravity:local')"
+drift_detected=0
+code="0"
+CURL_MODE=ok STUB_AGY_VERSION="9.99.0" STUB_AGY_BUILD="9999999999999999" \
+    PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images check \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+if [[ "${code}" == "1" ]] \
+    && grep -q 'antigravity AGY_VERSION' "${r}/stdout" "${r}/stderr"; then
+    drift_detected=1
+fi
+code="0"
+CURL_MODE=ok STUB_AGY_VERSION="9.99.0" STUB_AGY_BUILD="9999999999999999" \
+    STUB_FAIL_RUN_MATCH="antigravity" \
+    PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout2" 2>"${r}/stderr2" || code="$?"
+agy_built=0
+grep -q '^build cistella/antigravity:local' "${r}/state/buildlog" && agy_built=1
+agy_validated=0
+grep -q 'cistella/antigravity:local' "${r}/state/runlog" && agy_validated=1
+sentinel_ok=0
+if [[ -d "${r}/images/cistella/antigravity/pins.sh.restore-tmp" \
+    && -z "$(ls -A "${r}/images/cistella/antigravity/pins.sh.restore-tmp")" ]]; then
+    sentinel_ok=1
+fi
+if [[ "${code}" == "2" && "${drift_detected}" == "1" && "${agy_built}" == "1" && "${agy_validated}" == "1" && "${sentinel_ok}" == "1" ]] \
+    && cmp -s "${r}/agy-pins.before" "${r}/images/cistella/antigravity/pins.sh" \
+    && [[ "$(local_id "${r}" 'cistella/antigravity:local')" == "${before_agy_id}" \
+    && "$(local_id "${r}" 'cistella/antigravity:previous')" == "${before_agy_id}" ]]; then
+    report ok "agy-validate-fail-restores-pins"
+else
+    report fail "agy-validate-fail-restores-pins" "exit=${code} drift=${drift_detected} built=${agy_built} validated=${agy_validated}"
+fi
+
+# 68. unchanged read-only antigravity pins are not rewritten on
+#     restore: with the pins file at 0444 and no AGY drift, a later
+#     lane validation failure restores tags and exits 2 without the
+#     restore copy failing on the read-only destination.
+r="$(new_case agy-readonly-unchanged-restore)"
+seed_images "${r}"
+current_versions_env "${r}"
+cp "${r}/images/cistella/antigravity/pins.sh" "${r}/agy-pins.before"
+chmod 0444 "${r}/images/cistella/antigravity/pins.sh"
+before_agy_inode="$(stat -c %i "${r}/images/cistella/antigravity/pins.sh")"
+before_agy_id="$(local_id "${r}" 'cistella/antigravity:local')"
+before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
+before_lane_id="$(local_id "${r}" 'cistella/opencode-pandoc:local')"
+code="0"
+CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_FAIL_RUN_MATCH="opencode-pandoc" \
+    STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
+    STUB_OC_V="9.99.0" STUB_CODEX_V="0.156.0" \
+    PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+lane_built=0
+grep -q '^build cistella/opencode-pandoc:local' "${r}/state/buildlog" && lane_built=1
+lane_validated=0
+grep -q 'cistella/opencode-pandoc:local' "${r}/state/runlog" && lane_validated=1
+if [[ "${code}" == "2" && "${lane_built}" == "1" && "${lane_validated}" == "1" ]] \
+    && cmp -s "${r}/agy-pins.before" "${r}/images/cistella/antigravity/pins.sh" \
+    && [[ "$(stat -c %i "${r}/images/cistella/antigravity/pins.sh")" == "${before_agy_inode}" ]] \
+    && [[ "$(local_id "${r}" 'cistella/antigravity:local')" == "${before_agy_id}" \
+    && "$(local_id "${r}" 'cistella/opencode:local')" == "${before_oc_id}" \
+    && "$(local_id "${r}" 'cistella/opencode-pandoc:local')" == "${before_lane_id}" \
+    && "$(local_id "${r}" 'cistella/opencode-pandoc:previous')" == "${before_lane_id}" ]]; then
+    report ok "agy-readonly-unchanged-restore"
+else
+    report fail "agy-readonly-unchanged-restore" "exit=${code} built=${lane_built} validated=${lane_validated}"
+fi
+
+# 69. restore cleanup failure cannot abort tag recovery: the stub
+#     mv makes the pins directory unwritable and fails the rename;
+#     the owned temp cleanup then also fails. Restore must warn,
+#     still restore tags, and exit 2 (pins themselves stay bumped).
+r="$(new_case agy-restore-cleanup-fails)"
+seed_images "${r}"
+current_versions_env "${r}"
+before_agy_id="$(local_id "${r}" 'cistella/antigravity:local')"
+before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
+code="0"
+CURL_MODE=ok STUB_AGY_VERSION="9.99.0" STUB_AGY_BUILD="9999999999999999" \
+    STUB_FAIL_RUN_MATCH="antigravity" STUB_MV_FAIL="1" \
+    PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+chmod 0755 "${r}/images/cistella/antigravity"
+agy_warns=0
+grep -q 'warning: could not restore antigravity pins' "${r}/stderr" && agy_warns=1
+pins_bumped=0
+grep -q '^AGY_VERSION=9.99.0$' "${r}/images/cistella/antigravity/pins.sh" && pins_bumped=1
+if [[ "${code}" == "2" && "${agy_warns}" == "1" && "${pins_bumped}" == "1" ]] \
+    && [[ "$(local_id "${r}" 'cistella/antigravity:local')" == "${before_agy_id}" \
+    && "$(local_id "${r}" 'cistella/opencode:local')" == "${before_oc_id}" ]]; then
+    report ok "agy-restore-cleanup-fails"
+else
+    report fail "agy-restore-cleanup-fails" "exit=${code} warns=${agy_warns} bumped=${pins_bumped}"
 fi
 
 echo "---- ${pass} passed, ${fail} failed ----"
