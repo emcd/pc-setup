@@ -91,6 +91,7 @@ podman run --rm --userns=keep-id --env HOME=/tmp "${image_tag}" \
 podman run --rm --userns=keep-id "${image_tag}" tmux -V | grep --quiet "${TMUX_VERSION}"
 podman run --rm --userns=keep-id "${image_tag}" mcp-revolver --version 2>&1 | grep --quiet "${MCP_REVOLVER_VERSION}"
 podman run --rm --userns=keep-id "${image_tag}" gh --version | grep --quiet "${GH_VERSION}"
+podman run --rm --userns=keep-id "${image_tag}" intuitor --version | grep --quiet --fixed-strings --line-regexp "intuitor ${INTUITOR_VERSION}"
 
 case "${target}" in
     base)

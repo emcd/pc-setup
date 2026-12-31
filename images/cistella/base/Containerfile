@@ -137,6 +137,21 @@ RUN set -eu \
     && install --mode=0755 "/tmp/gh_${GH_VERSION}_${gh_plat}/bin/gh" /usr/local/bin/gh \
     && rm --recursive --force /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_${gh_plat}"
 
+ARG INTUITOR_VERSION
+ARG INTUITOR_SHA256_ARM64
+ARG INTUITOR_SHA256_AMD64
+RUN set -eu \
+    && case "${TARGETARCH}" in \
+         arm64) intuitor_plat=aarch64-unknown-linux-gnu; intuitor_sha="${INTUITOR_SHA256_ARM64}" ;; \
+         amd64) intuitor_plat=x86_64-unknown-linux-gnu; intuitor_sha="${INTUITOR_SHA256_AMD64}" ;; \
+         *) echo "error: unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+       esac \
+    && curl --fail --location --show-error --silent --output /tmp/intuitor \
+         "https://github.com/emcd/intuitor/releases/download/v${INTUITOR_VERSION}/intuitor-${intuitor_plat}" \
+    && echo "${intuitor_sha}  /tmp/intuitor" | sha256sum --check --strict \
+    && install --mode=0755 /tmp/intuitor /usr/local/bin/intuitor \
+    && rm --force /tmp/intuitor
+
 ARG DEBIAN_IMAGE
 FROM ${DEBIAN_IMAGE}
 

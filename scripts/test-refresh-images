@@ -432,10 +432,11 @@ case "${cmd}" in
                 *"${STUB_FAIL_RUN_MATCH}"*) exit 1 ;;
             esac
         fi
-        printf 'tmux %s\ngh version %s\nopencode %s\ncodex %s\nmuse %s\nmcp-revolver %s\n' \
+        printf 'tmux %s\ngh version %s\nopencode %s\ncodex %s\nmuse %s\nmcp-revolver %s\nintuitor %s\n' \
             "${STUB_TMUX_V:-3.4}" "${STUB_GH_V:-2.101.0}" \
             "${STUB_OC_V:-1.19.0}" "${STUB_CODEX_V:-0.162.1}" \
-            "${STUB_MUSE_V:-1.4.10-R6427.1}" "${STUB_MCP_REVOLVER_V:-0.1.0}"
+            "${STUB_MUSE_V:-1.4.10-R6427.1}" "${STUB_MCP_REVOLVER_V:-0.1.0}" \
+            "${STUB_INTUITOR_V:-0.2.0}"
         exit 0
         ;;
     *) echo "stub: unknown podman ${cmd}" >&2; exit 3 ;;
@@ -566,6 +567,7 @@ run_refresh() {
         STUB_RUST_DIGEST="${STUB_RUST_DIGEST:-}" \
         STUB_TMUX_V="${STUB_TMUX_V:-}" \
         STUB_GH_V="${STUB_GH_V:-}" \
+        STUB_INTUITOR_V="${STUB_INTUITOR_V:-}" \
         STUB_OC_V="${STUB_OC_V:-}" \
         STUB_CODEX_V="${STUB_CODEX_V:-}" \
         STUB_PANDOC_TAG="${STUB_PANDOC_TAG:-}" \
@@ -588,6 +590,8 @@ current_versions_env() {
     # shellcheck disable=SC1091
     STUB_TMUX_V="$( ( . "${root}/images/cistella/base/pins.sh" && printf '%s' "${TMUX_VERSION}" ) )"
     STUB_GH_V="$( ( . "${root}/images/cistella/base/pins.sh" && printf '%s' "${GH_VERSION}" ) )"
+    STUB_INTUITOR_V="$( ( . "${root}/images/cistella/base/pins.sh" && printf '%s' "${INTUITOR_VERSION}" ) )"
+    export STUB_INTUITOR_V
     STUB_OC_V="$( ( . "${root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_VERSION}" ) )"
     STUB_CODEX_V="$( ( . "${root}/images/cistella/codex/pins.sh" && printf '%s' "${CODEX_VERSION}" ) )"
     STUB_MUSE_V="$( ( . "${root}/images/cistella/muse/pins.sh" && printf '%s' "${MUSE_VERSION}" ) )"
@@ -2493,6 +2497,33 @@ if [[ "${code}" == "2" && "${agy_warns}" == "1" && "${pins_bumped}" == "1" ]] \
     report ok "agy-restore-cleanup-fails"
 else
     report fail "agy-restore-cleanup-fails" "exit=${code} warns=${agy_warns} bumped=${pins_bumped}"
+fi
+
+# 70. near-mismatch intuitor version fails validation and rolls
+#     back: a stubbed 0.2.0-rc.1 must not satisfy the exact
+#     "intuitor 0.2.0" probe, however close the string looks.
+r="$(new_case intuitor-near-mismatch-rollback)"
+seed_images "${r}"
+current_versions_env "${r}"
+STUB_INTUITOR_V="${STUB_INTUITOR_V}-rc.1"
+before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
+before_base_id="$(local_id "${r}" 'cistella/base:local')"
+code="0"
+CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+    PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
+    PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
+    >"${r}/stdout" 2>"${r}/stderr" || code="$?"
+oc_built=0
+grep -q '^build cistella/opencode:local' "${r}/state/buildlog" && oc_built=1
+oc_validated=0
+grep -q 'cistella/opencode:local intuitor --version' "${r}/state/runlog" && oc_validated=1
+if [[ "${code}" == "2" && "${oc_built}" == "1" && "${oc_validated}" == "1" ]] \
+    && [[ "$(local_id "${r}" 'cistella/opencode:local')" == "${before_oc_id}" \
+    && "$(local_id "${r}" 'cistella/opencode:previous')" == "${before_oc_id}" \
+    && "$(local_id "${r}" 'cistella/base:local')" == "${before_base_id}" ]]; then
+    report ok "intuitor-near-mismatch-rollback"
+else
+    report fail "intuitor-near-mismatch-rollback" "exit=${code} built=${oc_built} validated=${oc_validated}"
 fi
 
 echo "---- ${pass} passed, ${fail} failed ----"
