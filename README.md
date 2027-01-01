@@ -49,6 +49,9 @@ the lane image's `PANDOC_VERSION` are on the notify-only HOLD list
 (reported every run, never bumped): pre-commit bumps must coordinate
 `.pre-commit-config.yaml` updates across projects, and the pandoc pin
 follows the 3.1 series by explicit both-teams decision.
+`OPENCODE_VERSION` is likewise held at 2.6.7 (notify-only, never
+bumped) pending the fix release for the 2.7.0 drain-session SQLite
+insert failures; lifting the hold is a deliberate policy change.
 
 - `refresh-images check` — report drift. Exit `0` clean and converged,
   `1` completed check that found work to do or state unknown (upstream

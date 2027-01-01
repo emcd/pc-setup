@@ -649,7 +649,7 @@ seed_images "${r}"
 current_versions_env "${r}"
 before="$(pins_sha "${r}")"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+CURL_MODE=ok STUB_CODEX_TAGS="rust-v9.99.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images check \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -689,9 +689,10 @@ for mode in npm-channel-fail npm-channel-schema; do
         || report fail "check-err-${mode}" "exit=${code}"
 done
 
-# 6c. npm platform and tarball failures -> 2. These are only reached
-#     once the channel reports a version other than the pin, so the
-#     channel is driven to a newer version.
+# 6c. while OPENCODE_VERSION is held, platform/tarball endpoints are
+#     never consulted: even failing modes report held-only drift and
+#     exit 0 with pins untouched. (Platform failure coverage returns
+#     when the hold is lifted.)
 for mode in npm-platform-fail npm-platform-schema npm-tarball-fail; do
     r="$(new_case "err-${mode}")"
     seed_images "${r}"
@@ -703,17 +704,18 @@ for mode in npm-platform-fail npm-platform-schema npm-tarball-fail; do
         PODMAN_STATE="${r}/state" ./scripts/refresh-images check \
         >"${r}/stdout" 2>"${r}/stderr" || code="$?"
     after="$(pins_sha "${r}")"
-    if [[ "${code}" == "2" && "${before}" == "${after}" ]]; then
-        report ok "check-err-${mode}"
+    if [[ "${code}" == "0" && "${before}" == "${after}" ]] \
+        && grep -q 'held (notify-only' "${r}/stdout"; then
+        report ok "check-held-${mode}"
     else
-        report fail "check-err-${mode}" \
+        report fail "check-held-${mode}" \
             "exit=${code} pins_changed=$([[ "${before}" != "${after}" ]] && echo yes || echo no)"
     fi
 done
 
-# 6d. apply pins the npm channel version and the per-arch shas of the
-#     npm platform tarballs, proving the registry path (not a GitHub
-#     release asset) feeds the checksum pins.
+# 6d. while OPENCODE_VERSION is held, apply leaves the pinned
+#     version and shas untouched (registry-path coverage returns
+#     when the hold is lifted).
 r="$(new_case npm-apply-pins)"
 seed_images "${r}"
 current_versions_env "${r}"
@@ -728,17 +730,23 @@ got_oc="$( ( . "${r}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCOD
 got_arm="$( ( . "${r}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_SHA256_ARM64}" ) )"
 # shellcheck disable=SC1091
 got_amd="$( ( . "${r}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_SHA256_AMD64}" ) )"
-want_arm="$(printf 'fake-tarball-bytes-for-cli-linux-arm64-9.99.0.tgz' | sha256sum | cut -d' ' -f1)"
-want_amd="$(printf 'fake-tarball-bytes-for-cli-linux-x64-9.99.0.tgz' | sha256sum | cut -d' ' -f1)"
-if [[ "${code}" == "0" && "${got_oc}" == "9.99.0" \
-    && "${got_arm}" == "${want_arm}" && "${got_amd}" == "${want_amd}" ]]; then
-    report ok "apply-npm-channel-pins"
+# shellcheck disable=SC1091
+want_oc="$( ( . "${repo_root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_VERSION}" ) )"
+# shellcheck disable=SC1091
+want_arm="$( ( . "${repo_root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_SHA256_ARM64}" ) )"
+# shellcheck disable=SC1091
+want_amd="$( ( . "${repo_root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_SHA256_AMD64}" ) )"
+if [[ "${code}" == "0" && "${got_oc}" == "${want_oc}" \
+    && "${got_arm}" == "${want_arm}" && "${got_amd}" == "${want_amd}" ]] \
+    && grep -q 'held (notify-only' "${r}/stdout" \
+    && ! grep -q '^build cistella/opencode:local' "${r}/state/buildlog"; then
+    report ok "apply-held-opencode-pins"
 else
-    report fail "apply-npm-channel-pins" "exit=${code} oc=${got_oc} arm=${got_arm} amd=${got_amd}"
+    report fail "apply-held-opencode-pins" "exit=${code} oc=${got_oc} arm=${got_arm} amd=${got_amd}"
 fi
 
-# 7. late codex flake in apply -> codex track skipped, opencode drift
-#     still applied and rebuilt; codex pins frozen; exit 0.
+# 7. late codex flake in apply -> codex track skipped; opencode is
+#     held so nothing rebuilds; codex pins frozen; exit 0.
 r="$(new_case late-fail)"
 seed_images "${r}"
 current_versions_env "${r}"
@@ -753,17 +761,19 @@ got_oc="$( ( . "${r}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCOD
 got_cx="$( ( . "${r}/images/cistella/codex/pins.sh" && printf '%s' "${CODEX_VERSION}" ) )"
 # shellcheck disable=SC1091
 want_cx="$( ( . "${repo_root}/images/cistella/codex/pins.sh" && printf '%s' "${CODEX_VERSION}" ) )"
-if [[ "${code}" == "0" && "${got_oc}" == "9.99.0" && "${got_cx}" == "${want_cx}" ]] \
+# shellcheck disable=SC1091
+want_oc="$( ( . "${repo_root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_VERSION}" ) )"
+if [[ "${code}" == "0" && "${got_oc}" == "${want_oc}" && "${got_cx}" == "${want_cx}" ]] \
     && grep -q "skipped" "${r}/stdout" \
-    && grep -q '^build cistella/opencode:local' "${r}/state/buildlog"; then
+    && grep -q 'held (notify-only' "${r}/stdout" \
+    && ! grep -q '^build ' "${r}/state/buildlog"; then
     report ok "apply-late-codex-skip"
 else
     report fail "apply-late-codex-skip" "exit=${code} oc=${got_oc} cx=${got_cx}"
 fi
 
 # 8. late build failure -> 2, exact pre-run :local IDs + pin bytes restored.
-#    Drift on both harnesses; harness builds reuse base without retagging
-#    it, so build 1 = opencode (succeeds, retags), build 2 = codex (fails).
+#    Codex-only drift (opencode held); the codex build (build 1) fails.
 r="$(new_case build-fail)"
 seed_images "${r}"
 current_versions_env "${r}"
@@ -771,11 +781,11 @@ before_pins="$(pins_sha "${r}")"
 before_base_id="$(local_id "${r}" 'cistella/base:local')"
 before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
 before_codex_id="$(local_id "${r}" 'cistella/codex:local')"
-echo 2 > "${r}/state/fail_build_n"
+echo 1 > "${r}/state/fail_build_n"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_CODEX_TAGS="rust-v9.99.0" \
+CURL_MODE=ok STUB_CODEX_TAGS="rust-v9.99.0" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_CODEX_V="9.99.0" \
+    STUB_CODEX_V="9.99.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -785,7 +795,7 @@ if [[ "${code}" == "2" && "${before_pins}" == "${after_pins}" \
     && "$(local_id "${r}" 'cistella/base:local')" == "${before_base_id}" \
     && "$(local_id "${r}" 'cistella/opencode:local')" == "${before_oc_id}" \
     && "$(local_id "${r}" 'cistella/codex:local')" == "${before_codex_id}" \
-    && "$(local_id "${r}" 'cistella/opencode:previous')" == "${before_oc_id}" \
+    && "$(local_id "${r}" 'cistella/codex:previous')" == "${before_codex_id}" \
     && -z "$(local_id "${r}" 'cistella/base:previous')" ]]; then
     report ok "apply-late-build-fail-restores-ids"
 else
@@ -795,9 +805,9 @@ fi
 # 8b. validation failure after successful retags -> 2, IDs + pins restored.
 touch "${r}/state/fail_run"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_CODEX_TAGS="rust-v9.99.0" \
+CURL_MODE=ok STUB_CODEX_TAGS="rust-v9.99.0" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_CODEX_V="9.99.0" \
+    STUB_CODEX_V="9.99.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -1433,7 +1443,7 @@ else
     report fail "muse-apply-rebuilds-targeted" "exit=${code}/${code2}"
 fi
 
-# 36b2. late muse build failure -> 2 with exact restoration: opencode
+# 36b2. late muse build failure -> 2 with exact restoration: codex
 #      drift rebuilds first (build 1 succeeds), muse build (build 2)
 #      fails; all pin bytes and :local IDs restored, :previous kept.
 r="$(new_case muse-late-build-fail)"
@@ -1446,9 +1456,9 @@ before_cx_id="$(local_id "${r}" 'cistella/codex:local')"
 before_mu_id="$(local_id "${r}" 'cistella/muse:local')"
 echo 2 > "${r}/state/fail_build_n"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+CURL_MODE=ok STUB_CODEX_TAGS="rust-v9.99.0" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_MUSE_CHANNEL_VERSION="1.5.0-R100.1" \
+    STUB_CODEX_V="9.99.0" STUB_MUSE_CHANNEL_VERSION="1.5.0-R100.1" \
     STUB_MUSE_ARM_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
     STUB_MUSE_AMD_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
     STUB_MUSE_V="1.5.0-R100.1" \
@@ -1461,6 +1471,7 @@ if [[ "${code}" == "2" && "${before_pins}" == "${after_pins}" \
     && "$(local_id "${r}" 'cistella/base:local')" == "${before_base_id}" \
     && "$(local_id "${r}" 'cistella/opencode:local')" == "${before_oc_id}" \
     && "$(local_id "${r}" 'cistella/codex:local')" == "${before_cx_id}" \
+    && "$(local_id "${r}" 'cistella/codex:previous')" == "${before_cx_id}" \
     && "$(local_id "${r}" 'cistella/muse:local')" == "${before_mu_id}" \
     && "$(local_id "${r}" 'cistella/muse:previous')" == "${before_mu_id}" ]]; then
     report ok "muse-late-build-fail-restores-ids"
@@ -1607,27 +1618,30 @@ else
     report fail "pandoc-held-above-apply-noop" "exit=${code2}"
 fi
 
-# 40. opencode-only drift rebuilds opencode then the lane; held pin untouched.
+# 40. shared harness-mixin edit rebuilds opencode then the pandoc
+#     lane; held pins untouched. (OpenCode version drift is held, so
+#     the mixin is the inheritance trigger now.)
 r="$(new_case pandoc-inherited-opencode)"
 seed_images "${r}"
 current_versions_env "${r}"
+echo "# harness probe" >> "${r}/images/cistella/_mixins/harness-opencode/install.sh"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+CURL_MODE=ok \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_CODEX_V="0.156.0" \
+    STUB_CODEX_V="0.156.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
 # shellcheck disable=SC1091
 got_pandoc="$( ( . "${r}/images/cistella/opencode-pandoc/pins.sh" && printf '%s' "${PANDOC_VERSION}" ) )"
-oc_line="$(grep -n '^build cistella/opencode:local' "${r}/state/buildlog" | head -1 | cut -d: -f1)"
-lane_line="$(grep -n '^build cistella/opencode-pandoc:local' "${r}/state/buildlog" | head -1 | cut -d: -f1)"
+oc_line="$(grep -n '^build cistella/opencode:local' "${r}/state/buildlog" | head -1 | cut -d: -f1 || true)"
+lane_line="$(grep -n '^build cistella/opencode-pandoc:local' "${r}/state/buildlog" | head -1 | cut -d: -f1 || true)"
 if [[ "${code}" == "0" && -n "${oc_line}" && -n "${lane_line}" \
     && "${oc_line}" -lt "${lane_line}" && "${got_pandoc}" == "3.1.13" ]] \
     && ! grep -q '^build cistella/base:local' "${r}/state/buildlog"; then
-    report ok "pandoc-inherited-opencode-rebuild"
+    report ok "pandoc-inherited-harness-rebuild"
 else
-    report fail "pandoc-inherited-opencode-rebuild" "exit=${code} pandoc=${got_pandoc}"
+    report fail "pandoc-inherited-harness-rebuild" "exit=${code} pandoc=${got_pandoc}"
 fi
 
 # 41. base-only drift rebuilds everything, litrpg lane last.
@@ -1771,14 +1785,15 @@ fi
 r="$(new_case lane-validate-fail)"
 seed_images "${r}"
 current_versions_env "${r}"
+echo "# harness probe" >> "${r}/images/cistella/_mixins/harness-opencode/install.sh"
 before_pins="$(pins_sha "${r}")"
 before_base_id="$(local_id "${r}" 'cistella/base:local')"
 before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
 before_lane_id="$(local_id "${r}" 'cistella/opencode-pandoc:local')"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_FAIL_RUN_MATCH="opencode-pandoc" \
+CURL_MODE=ok STUB_FAIL_RUN_MATCH="opencode-pandoc" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_CODEX_V="0.156.0" \
+    STUB_CODEX_V="0.156.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -2018,21 +2033,28 @@ else
     report fail "fragment-dir-input-check-fails-2" "exit=${code} builds=${builds}"
 fi
 
-# 54b. sed failure at the SECOND owner, after the first owner was
-#     written: apply exits 2, all six pin files byte-restored, zero
-#     tags moved, zero builds. Proves between-writes failure restores
-#     the full closure (structural write-before-tag order alone is not
-#     this proof).
+# 54b. sed failure at the SECOND repaired owner, after the first was
+#     written under a newer held channel: divergent pandoc+aiwb
+#     duplicates repair in owner order; the stub logs each write so
+#     the pandoc repair is witnessed before the aiwb failure. Apply
+#     exits 2, all pin files byte-restored, zero tags moved, zero
+#     builds. Proves between-writes failure restores the full closure
+#     (structural write-before-tag order alone is not this proof).
 r="$(new_case divergent-write-fail-restores-all)"
 seed_images "${r}"
 current_versions_env "${r}"
+sed -i -E 's|^OPENCODE_VERSION=.*|OPENCODE_VERSION=2.2.6|' \
+    "${r}/images/cistella/opencode-pandoc/pins.sh" \
+    "${r}/images/cistella/opencode-aiwb/pins.sh"
 before_pins="$(pins_sha "${r}")"
+before_ids="$(sort "${r}/state/ids" | sha256sum)"
 mkdir -p "${r}/sedstub"
 cat > "${r}/sedstub/sed" <<'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do
     case "${a}" in
-        *opencode-pandoc/pins.sh*) exit 77 ;;
+        *opencode-pandoc/pins.sh*) echo "pandoc-write" >> "${PC_SETUP_ROOT}/sed-calls.log" ;;
+        *opencode-aiwb/pins.sh*) echo "aiwb-write" >> "${PC_SETUP_ROOT}/sed-calls.log"; exit 77 ;;
     esac
 done
 exec /usr/bin/sed "$@"
@@ -2044,11 +2066,17 @@ CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
 after_pins="$(pins_sha "${r}")"
+after_ids="$(sort "${r}/state/ids" | sha256sum)"
 builds="$(grep -c '^build ' "${r}/state/buildlog" || true)"
-if [[ "${code}" == "2" && "${before_pins}" == "${after_pins}" && "${builds}" == "0" ]]; then
+pandoc_line="$(grep -n '^pandoc-write$' "${r}/sed-calls.log" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+aiwb_line="$(grep -n '^aiwb-write$' "${r}/sed-calls.log" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+if [[ "${code}" == "2" && "${before_pins}" == "${after_pins}" && "${builds}" == "0" \
+    && "${before_ids}" == "${after_ids}" \
+    && -n "${pandoc_line}" && -n "${aiwb_line}" && "${pandoc_line}" -lt "${aiwb_line}" ]] \
+    && grep -q 'held (notify-only' "${r}/stdout"; then
     report ok "divergent-write-fail-restores-all"
 else
-    report fail "divergent-write-fail-restores-all" "exit=${code} builds=${builds}"
+    report fail "divergent-write-fail-restores-all" "exit=${code} builds=${builds} pandoc_line=${pandoc_line} aiwb_line=${aiwb_line}"
 fi
 
 # 53. divergent duplicate owner is drift, not clean: litrpg carries an
@@ -2225,8 +2253,9 @@ else
     report fail "aiwb-lane-only-rebuilds-aiwb-alone" "exit=${code} builds=${builds}"
 fi
 
-# 60. channel movement fans out to all four OpenCode owners: a new
-#     upstream version lands the same tuple in every duplicate.
+# 60. while OPENCODE_VERSION is held, channel movement fans out
+#     nowhere: every owner keeps the pinned tuple, nothing builds.
+#     (Fan-out coverage returns when the hold is lifted.)
 r="$(new_case aiwb-channel-fanout-all-owners)"
 seed_images "${r}"
 current_versions_env "${r}"
@@ -2243,10 +2272,13 @@ got_litrpg="$( ( . "${r}/images/cistella/opencode-litrpg/pins.sh" && printf '%s'
 got_aiwb="$( ( . "${r}/images/cistella/opencode-aiwb/pins.sh" && printf '%s' "${OPENCODE_VERSION}" ) )"
 sha_oc="$( ( . "${r}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_SHA256_ARM64}" ) )"
 sha_aiwb="$( ( . "${r}/images/cistella/opencode-aiwb/pins.sh" && printf '%s' "${OPENCODE_SHA256_ARM64}" ) )"
+# shellcheck disable=SC1091
+want_oc="$( ( . "${repo_root}/images/cistella/opencode/pins.sh" && printf '%s' "${OPENCODE_VERSION}" ) )"
 builds="$(grep -c '^build ' "${r}/state/buildlog" || true)"
-if [[ "${code}" == "0" && "${got_oc}" == "9.99.0" && "${got_pandoc}" == "9.99.0" \
-    && "${got_litrpg}" == "9.99.0" && "${got_aiwb}" == "9.99.0" \
-    && "${sha_oc}" == "${sha_aiwb}" && "${builds}" == "4" ]] \
+if [[ "${code}" == "0" && "${got_oc}" == "${want_oc}" && "${got_pandoc}" == "${want_oc}" \
+    && "${got_litrpg}" == "${want_oc}" && "${got_aiwb}" == "${want_oc}" \
+    && "${sha_oc}" == "${sha_aiwb}" && "${builds}" == "0" ]] \
+    && grep -q 'held (notify-only' "${r}/stdout" \
     && ! grep -q '^build cistella/base:local' "${r}/state/buildlog"; then
     report ok "aiwb-channel-fanout-all-four-owners"
 else
@@ -2292,12 +2324,14 @@ else
     report fail "aiwb-divergent-checksum-apply-repairs" "exit=${code} builds=${builds}"
 fi
 
-# 63. write failure at the aiwb owner restores everything: with
-#     channel drift pending, a failed aiwb pin write exits 2 with all
-#     seven pin files byte-identical and no builds.
+# 63. write failure at the aiwb owner restores everything: with a
+#     divergent aiwb duplicate pending repair, a failed aiwb pin
+#     write exits 2 with all pin files byte-identical and no builds.
 r="$(new_case aiwb-write-fail-restores-all)"
 seed_images "${r}"
 current_versions_env "${r}"
+sed -i -E 's|^OPENCODE_VERSION=.*|OPENCODE_VERSION=2.2.6|' \
+    "${r}/images/cistella/opencode-aiwb/pins.sh"
 before_pins="$(pins_sha "${r}")"
 mkdir -p "${r}/sedstub"
 cat > "${r}/sedstub/sed" <<'STUB'
@@ -2311,7 +2345,7 @@ exec /usr/bin/sed "$@"
 STUB
 chmod +x "${r}/sedstub/sed"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+CURL_MODE=ok STUB_OC_VERSION="${STUB_OC_V}" \
     PATH="${r}/sedstub:${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -2448,10 +2482,11 @@ before_agy_inode="$(stat -c %i "${r}/images/cistella/antigravity/pins.sh")"
 before_agy_id="$(local_id "${r}" 'cistella/antigravity:local')"
 before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
 before_lane_id="$(local_id "${r}" 'cistella/opencode-pandoc:local')"
+echo "# harness probe" >> "${r}/images/cistella/_mixins/harness-opencode/install.sh"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" STUB_FAIL_RUN_MATCH="opencode-pandoc" \
+CURL_MODE=ok STUB_FAIL_RUN_MATCH="opencode-pandoc" \
     STUB_TMUX_V="3.4" STUB_GH_V="2.101.0" \
-    STUB_OC_V="9.99.0" STUB_CODEX_V="0.156.0" \
+    STUB_CODEX_V="0.156.0" \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"
@@ -2508,8 +2543,9 @@ current_versions_env "${r}"
 STUB_INTUITOR_V="${STUB_INTUITOR_V}-rc.1"
 before_oc_id="$(local_id "${r}" 'cistella/opencode:local')"
 before_base_id="$(local_id "${r}" 'cistella/base:local')"
+echo "# harness probe" >> "${r}/images/cistella/_mixins/harness-opencode/install.sh"
 code="0"
-CURL_MODE=ok STUB_OC_VERSION="9.99.0" \
+CURL_MODE=ok \
     PATH="${stubbin}:${PATH}" PC_SETUP_ROOT="${r}" XDG_RUNTIME_DIR="${r}" \
     PODMAN_STATE="${r}/state" ./scripts/refresh-images --apply \
     >"${r}/stdout" 2>"${r}/stderr" || code="$?"

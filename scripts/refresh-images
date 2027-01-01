@@ -305,40 +305,45 @@ discover_opencode() {
         || die2 "cannot read OPENCODE_SHA256_AMD64"
     latest_opencode_version version || die2 "opencode npm channel lookup failed"
     if [[ "${version}" != "${current}" ]]; then
-        for plat in arm64 amd64; do
-            if [[ "${plat}" == "arm64" ]]; then
-                pkg="cli-linux-arm64"
-            else
-                pkg="cli-linux-x64"
-            fi
-            opencode_platform_tarball url "${version}" "${pkg}" \
-                || die2 "opencode platform package lookup failed for ${pkg} ${version}"
-            xcurl --max-time 300 --location --output "${workdir}/opencode-${plat}.tgz" "${url}"
-            sha="$(sha256sum "${workdir}/opencode-${plat}.tgz" | cut -d' ' -f1)"
-            [[ "${sha}" =~ ^[0-9a-f]{64}$ ]] || die2 "bad sha for opencode ${plat} tarball"
-            if [[ "${plat}" == "arm64" ]]; then
-                arm_sha="${sha}"
-            else
-                amd_sha="${sha}"
-            fi
-        done
-        # Flat fan-out (D3): the harness pin is duplicated into every
-        # OpenCode-consuming final. All owners are written through the
-        # single desired list — applied atomically before any build, and
-        # restored as a unit on failure — so no final is left on the old
-        # binary while its label converges.
-        for owner in "${opencode_pins}" "${pandoc_pins}" "${litrpg_pins}" "${aiwb_pins}"; do
-            want_pin "${owner}" OPENCODE_SHA256_ARM64 "${arm_sha}"
-            want_pin "${owner}" OPENCODE_SHA256_AMD64 "${amd_sha}"
-            want_pin "${owner}" OPENCODE_VERSION "${version}"
-        done
-        note_drift "opencode OPENCODE_VERSION ${current} -> ${version} (fanned out to opencode, opencode-pandoc, opencode-litrpg, opencode-aiwb)"
-        return 0
+        if is_held OPENCODE_VERSION; then
+            note_held "opencode OPENCODE_VERSION ${current} -> ${version} ($(hold_reason OPENCODE_VERSION))"
+        else
+            for plat in arm64 amd64; do
+                if [[ "${plat}" == "arm64" ]]; then
+                    pkg="cli-linux-arm64"
+                else
+                    pkg="cli-linux-x64"
+                fi
+                opencode_platform_tarball url "${version}" "${pkg}" \
+                    || die2 "opencode platform package lookup failed for ${pkg} ${version}"
+                xcurl --max-time 300 --location --output "${workdir}/opencode-${plat}.tgz" "${url}"
+                sha="$(sha256sum "${workdir}/opencode-${plat}.tgz" | cut -d' ' -f1)"
+                [[ "${sha}" =~ ^[0-9a-f]{64}$ ]] || die2 "bad sha for opencode ${plat} tarball"
+                if [[ "${plat}" == "arm64" ]]; then
+                    arm_sha="${sha}"
+                else
+                    amd_sha="${sha}"
+                fi
+            done
+            # Flat fan-out (D3): the harness pin is duplicated into every
+            # OpenCode-consuming final. All owners are written through the
+            # single desired list — applied atomically before any build, and
+            # restored as a unit on failure — so no final is left on the old
+            # binary while its label converges.
+            for owner in "${opencode_pins}" "${pandoc_pins}" "${litrpg_pins}" "${aiwb_pins}"; do
+                want_pin "${owner}" OPENCODE_SHA256_ARM64 "${arm_sha}"
+                want_pin "${owner}" OPENCODE_SHA256_AMD64 "${amd_sha}"
+                want_pin "${owner}" OPENCODE_VERSION "${version}"
+            done
+            note_drift "opencode OPENCODE_VERSION ${current} -> ${version} (fanned out to opencode, opencode-pandoc, opencode-litrpg, opencode-aiwb)"
+            return 0
+        fi
     fi
-    # No channel movement: every duplicated owner must still agree with
+    # No channel movement (or held): every duplicated owner must still agree with
     # the canonical tuple. A hand-edited duplicate is repaired
     # transactionally (never accepted as converged): the canonical owner
-    # matches upstream by the check above, so propagating it is safe.
+    # is the authority (upstream-matched, or the held pin), so propagating
+    # it is safe.
     for owner in pandoc litrpg aiwb; do
         case "${owner}" in
             pandoc) ofile="${pandoc_pins}"; sfile="${snap_pandoc}" ;;
@@ -701,7 +706,7 @@ done
 # .pre-commit-config.yaml updates across projects.
 # comparison anywhere.
 
-HOLD_VARS=" PRE_COMMIT_VERSION PANDOC_VERSION "
+HOLD_VARS=" PRE_COMMIT_VERSION PANDOC_VERSION OPENCODE_VERSION "
 
 is_held() {
     [[ "${HOLD_VARS}" == *" $1 "* ]]
@@ -711,6 +716,7 @@ hold_reason() {
     case "$1" in
         PRE_COMMIT_VERSION) printf '%s' "needs coordinated .pre-commit-config.yaml bumps across projects" ;;
         PANDOC_VERSION) printf '%s' "3.1-series policy: notify-only, never auto-bumped; promotion needs both teams" ;;
+        OPENCODE_VERSION) printf '%s' "held at 2.6.7 pending the drain-session SQLite fix release" ;;
         *) printf '%s' "held" ;;
     esac
 }
